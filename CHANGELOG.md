@@ -6,6 +6,8 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+## [0.43.0] - 2026-11-29
+
 ### Added
 
 - The Git panel checks out and deletes any local branch, not only the ones no checkout has open: a branch open in another worktree is checked out or deleted here by removing that worktree first, after asking, and only when it holds no uncommitted work, no unsaved file in its IDE and no golem at work; the main checkout is never removed, so its branch shows its space instead. A click on a branch or a stash in the column, left or right, lights it as a selection, so it shows what was taken; the branch of the checkout acted in shows by its lit icon alone. A double click checks out what it lands on: a branch in the column, local or origin's; in the graph, the branch whose label it lands on, else the commit (nothing on the commit the checkout is already on).
