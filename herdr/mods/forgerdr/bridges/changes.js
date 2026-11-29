@@ -14,7 +14,12 @@ import {
   window,
   writeTextFile,
 } from "herdr";
-import { checkoutsOf, parseComments, serializeComments } from "../changes.js";
+import {
+  checkoutsOf,
+  gitOnly,
+  parseComments,
+  serializeComments,
+} from "../changes.js";
 import { ROOT } from "../name.js";
 
 /** @typedef {import("gpui-kit").AsyncContext} AsyncContext */
@@ -181,8 +186,9 @@ export const changeComments = async (change) => {
   }
 };
 
-// What ends a wait of the follower: a checkout changed, it was woken (another forge is shown), or the clock.
-const WOKEN = Object.freeze({ change: "change", clock: "clock" });
+// What ends a wait of the follower: a checkout changed, it was woken (another forge is shown), or the clock; or only
+// git's own bookkeeping changed, which ends nothing.
+const WOKEN = Object.freeze({ change: "change", clock: "clock", git: "git" });
 
 /**
  * Follows the shown forge until the copy closes: reads its checkouts and the comments now, and again when a checkout
@@ -225,9 +231,6 @@ export const followChanges = (cx, forgeNow) => {
           publishFailure({ forge: forge.key, why: String(error) });
       }
       const took = Date.now() - started;
-      const watches = checkoutsOf(tree)
-        .slice(0, WATCHED)
-        .map(({ top }) => watchFolder(top));
       // This wait's clock stops with the wait, so none is left running behind it.
       let waiting = true;
       const clock = async () => {
@@ -236,23 +239,39 @@ export const followChanges = (cx, forgeNow) => {
         while (waiting && window()?.visible === false);
         return WOKEN.clock;
       };
+      const ticking = clock();
+      /** @type {Promise<string>} */
+      const wakened = new Promise((resolve) => {
+        woken = () => resolve(WOKEN.change);
+      });
       try {
-        why = asked
-          ? WOKEN.change
-          : await Promise.race([
-              ...watches.map((watch) => watch.then(() => WOKEN.change)),
-              clock(),
-              new Promise((resolve) => {
-                woken = () => resolve(WOKEN.change);
-              }),
-            ]);
+        // What a fetch or another panel writes under .git changes no file: the watches are set again, nothing read.
+        do {
+          const watches = checkoutsOf(tree)
+            .slice(0, WATCHED)
+            .map(({ top }) => watchFolder(top));
+          try {
+            why = asked
+              ? WOKEN.change
+              : await Promise.race([
+                  ...watches.map((watch) =>
+                    watch.then((paths) =>
+                      gitOnly(paths) ? WOKEN.git : WOKEN.change,
+                    ),
+                  ),
+                  ticking,
+                  wakened,
+                ]);
+          } finally {
+            for (const watch of watches) watch.cancel();
+          }
+        } while (why === WOKEN.git);
       } catch (error) {
         why = WOKEN.clock;
         console.error("forgerdr: a checkout could not be watched", error);
       }
       waiting = false;
       woken = null;
-      for (const watch of watches) watch.cancel();
       await cx.sleep(
         Math.min(TIMING.cap, Math.max(TIMING.settle, TIMING.backoff * took)),
       );

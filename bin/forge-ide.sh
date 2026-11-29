@@ -21,6 +21,11 @@
 #                          unless --discard, which loses them. Nothing running, nothing done.
 #   order <checkout> save  leaves its ttt the order to save every file, the line "save <id>" in FORGE_IDE_ORDER, and
 #                          prints the id, fresh for each order: the state carries it once the ttt has answered.
+#   order <checkout> open <file>
+#                          leaves its ttt the order to show a file, the line "open <id> <file>", as the Git panel does
+#                          for a file in conflict; the same id. One order waits at a time: a newer one replaces it,
+#                          but never a save its ttt has not answered yet (Remove worktree waits on that one), which
+#                          refuses the open.
 #   dir                    the state folder, where every ttt writes its state and reads its orders, made if missing.
 #   servers <checkout>     the language servers the checkout needs and this machine lacks, by the files at its root:
 #                          [{"language","server","install":[argv],"needs"}], needs naming the program the install runs
@@ -40,6 +45,7 @@ plugin_root="$(cd "$(dirname "$0")/.." && pwd)"
 readonly STATE_DIR="${FORGE_IDE_DIR:-${XDG_STATE_HOME:-$HOME/.local/state}/forgerdr/ide}"
 readonly APPLICATIONS="${FORGE_APPLICATIONS:-/Applications}"
 readonly SAVE=save
+readonly OPEN=open
 # The language servers servers knows, in the order it lists them: language|files at the checkout root that call for it
 # (names or globs)|server|how it is told there|install argv, where $HOME is the user's home. run: on PATH and answering
 # --version, since rustup puts a proxy of rust-analyzer on PATH even without its component, which fails when run;
@@ -64,7 +70,7 @@ code|VS Code|code|Visual Studio Code'
 
 usage() {
   forge_die "usage: forge-ide.sh name|ensure|servers <checkout> | stop [--discard] <checkout>
-  | order <checkout> save | dir | editors | open <zed|code> <path>"
+  | order <checkout> save | order <checkout> open <file> | dir | editors | open <zed|code> <path>"
 }
 
 absolute() {
@@ -175,12 +181,19 @@ stop() {
 # The order, with an id of its own: mktemp's random part, and more of bash's.
 order() {
   local file tmp id
-  [ "$2" = "$SAVE" ] || forge_die "unknown order: $2"
+  case "$2" in
+    "$SAVE") [ $# -eq 2 ] || usage ;;
+    "$OPEN") [ $# -eq 3 ] || usage; absolute "$3" ;;
+    *) forge_die "unknown order: $2" ;;
+  esac
   own_state_dir
   file="$STATE_DIR/$(name_of "$1").order"
+  if [ "$2" = "$OPEN" ] && [ "$(cut -d' ' -f1 "$file" 2>/dev/null)" = "$SAVE" ]; then
+    forge_die "its ttt has not answered a save yet: open the file once it has"
+  fi
   tmp="$(mktemp "$file.XXXXXX")"
   id="${tmp##*.}$RANDOM$RANDOM"
-  printf '%s %s\n' "$SAVE" "$id" > "$tmp"
+  printf '%s %s%s\n' "$2" "$id" "${3:+ ${3//$'\n'/ }}" > "$tmp"
   mv "$tmp" "$file"
   printf '%s\n' "$id"
 }
@@ -293,7 +306,7 @@ case "$command" in
     [ "${1:-}" != --discard ] || { discard=1; shift; }
     one_checkout "$@"
     stop "$discard" "$checkout" ;;
-  order) [ $# -eq 2 ] || usage; one_checkout "$1"; order "$checkout" "$2" ;;
+  order) [ $# -ge 2 ] || usage; one_checkout "$1"; order "$checkout" "${@:2}" ;;
   dir) [ $# -eq 0 ] || usage; own_state_dir; printf '%s\n' "$STATE_DIR" ;;
   servers) one_checkout "$@"; servers "$checkout" ;;
   editors) [ $# -eq 0 ] || usage; editors ;;

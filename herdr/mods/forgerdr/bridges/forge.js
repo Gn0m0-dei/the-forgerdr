@@ -261,6 +261,31 @@ export const makeWorktree = (form) =>
   );
 
 /**
+ * Makes a worktree on a branch of a repository, local or only on origin (a local one that follows it is made), opened
+ * as a space with a shell: no agent, no dev server, as the Git panel's New worktree does.
+ * @param {string} repo
+ * @param {string} branch
+ * @returns {Promise<Loaded<MadeWorktree>>}
+ */
+export const branchWorktree = (repo, branch) =>
+  answer(
+    SCRIPT.worktree,
+    [
+      "--repo",
+      repo,
+      "--no-agent",
+      "--no-dev",
+      "--branch",
+      branch,
+      "--title",
+      branch,
+      branch,
+    ],
+    repo,
+    SCRIPT.treeTimeout,
+  );
+
+/**
  * What removing the worktree a folder is in would do.
  * @param {string} folder
  * @returns {Promise<Loaded<RemovalPlan>>}

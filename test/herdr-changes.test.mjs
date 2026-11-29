@@ -7,6 +7,7 @@ import {
   changesPrompt,
   checkoutsOf,
   commentsIn,
+  gitOnly,
   holdsWords,
   layoutRows,
   matchSessions,
@@ -769,6 +770,30 @@ test("a submodule's folder, which its repository names, is quoted as a file's pa
     changesPrompt([{ ...draft({ sub: "elsewhere" }), id: "c1" }]).includes(
       `1. ${API}/src/orders/total.ts:42`,
     ),
+    true,
+  );
+});
+
+test("a batch of changes all inside .git, the index aside, is no change to read", () => {
+  strictEqual(
+    gitOnly(["/r/.git/FETCH_HEAD", "/r/.git/refs/remotes/origin/main"]),
+    true,
+  );
+  strictEqual(gitOnly(["/r/.git/FETCH_HEAD", "/r/.git/index"]), false);
+  strictEqual(gitOnly(["/r/.git/objects/ab/cd", "/r/a.txt"]), false);
+  strictEqual(gitOnly(["/r/.gitignore"]), false);
+  strictEqual(gitOnly(["/r/.git"]), false);
+  strictEqual(gitOnly([]), false);
+  // A worktree's index and HEAD live in its repository's .git; a branch moved by a commit or a reset lives in refs/heads.
+  strictEqual(gitOnly(["/r/.git/worktrees/topic/index"]), false);
+  strictEqual(gitOnly(["/r/.git/worktrees/topic/HEAD"]), false);
+  strictEqual(gitOnly(["/r/.git/HEAD"]), false);
+  strictEqual(gitOnly(["/r/.git/refs/heads/feature/x"]), false);
+  strictEqual(
+    gitOnly([
+      "/r/.git/worktrees/topic/logs/HEAD",
+      "/r/.git/objects/pack/p.pack",
+    ]),
     true,
   );
 });

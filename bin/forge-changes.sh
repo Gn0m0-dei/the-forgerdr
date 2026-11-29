@@ -149,21 +149,7 @@ diff_of() {
         [ "$status" -le "$DIFFERS" ] || not_shown "$path"
       done
     } < "$tmp/new"
-  } \
-    | LC_ALL=C awk -v max="$DIFF_MAX" -v bytes="$DIFF_BYTES" -v wide="$LINE_MAX" '
-      NR > max { print "\\ forgerdr: cut at " max " lines"; exit }
-      {
-        line = $0
-        if (length(line) > wide) {
-          # Bytes, here: what is left of a character cut in two goes too.
-          line = substr(line, 1, wide)
-          sub(/[\300-\367][\200-\277]*$/, "", line)
-          line = line "… (line cut)"
-        }
-        size += length(line) + 1
-      }
-      size > bytes { print "\\ forgerdr: cut at " bytes " bytes"; exit }
-      { print line }'
+  } | forge_cut_diff "$DIFF_MAX" "$DIFF_BYTES" "$LINE_MAX"
 }
 
 own() {

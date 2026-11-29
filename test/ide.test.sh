@@ -213,6 +213,17 @@ expect "in a folder that is the user's alone" yes "$(closed "$state")"
 expect "with no temporary file left" "$name.order" "$(ls "$state")"
 expect "each order its own id" no "$( [ "$(ide order "$checkout" save)" = "$order" ] && echo yes || echo no)"
 expect "another order fails" 1 "$(status_of ide order "$checkout" quit)"
+expect "an open order waits for a save order its ttt has not answered" 1 \
+  "$(status_of ide order "$checkout" open "$checkout/src/a file.ts")"
+expect "which stays as it was" "save" "$(cut -d' ' -f1 "$state/$name.order")"
+# Its ttt answered it: the order file emptied.
+: > "$state/$name.order"
+opened="$(ide order "$checkout" open "$checkout/src/a file.ts")"
+expect "the open order names the file, spaces and all, with an id of its own" "open $opened $checkout/src/a file.ts" \
+  "$(cat "$state/$name.order")"
+expect "a file that is no absolute path is refused" 1 "$(status_of ide order "$checkout" open src/a.ts)"
+expect "the open order needs its file" 1 "$(status_of ide order "$checkout" open)"
+expect "and save takes none" 1 "$(status_of ide order "$checkout" save "$checkout/a.ts")"
 
 rm -rf "$state"
 expect "dir prints the state folder" "$state" "$(ide dir)"

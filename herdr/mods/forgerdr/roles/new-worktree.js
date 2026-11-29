@@ -231,7 +231,7 @@ export const newWorktree = (cx) => {
         ? ""
         : ready.from === ready.branch
           ? "· the branch exists: checked out as it is"
-          : ready.from === `origin/${ready.branch}`
+          : ready.from === `refs/remotes/origin/${ready.branch}`
             ? "· from the branch on origin"
             : "";
 

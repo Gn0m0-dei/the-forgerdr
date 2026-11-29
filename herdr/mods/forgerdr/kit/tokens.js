@@ -62,11 +62,14 @@ export const tokens = () => {
     done: t.done,
     failed: t.ansi1,
     fg: t.foreground,
+    // The colours the Git panel's lanes take in turn (git-panel.js GRAPH.colours of them).
+    lanes: [t.ansi3, t.ansi4, t.ansi2, t.ansi5, t.ansi6, t.accent],
     line: t.border,
     muted: t.muted,
     needs: t.blocked,
     ok: t.ansi2,
     onAccent: t.accent_foreground,
+    selected: t.selected,
     working: t.working,
   };
 };

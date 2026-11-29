@@ -121,8 +121,9 @@ export const sessionTab = ({
 
 /**
  * What a side panel's switch tells with the panel shut: how many it holds, and whether something there waits on the
- * human (Changes: the files changed, and comments written and not sent).
- * @typedef {{ count: number, waiting: boolean }} PanelMark
+ * human (Changes: the files changed, and comments written and not sent); or its own words instead of the count (Git:
+ * how far the shown branch is from origin, ↓3 ↑1).
+ * @typedef {{ count: number, waiting: boolean, label?: string }} PanelMark
  */
 
 /**
@@ -144,10 +145,10 @@ export const panelToggle = (label, on, mark) => {
     .border(2)
     .border_color(on ? k.line : NONE)
     .child(text(label.toUpperCase(), "display", 10, on ? k.fg : k.muted))
-    .when(count > 0 || mark?.waiting === true, (el) =>
+    .when(count > 0 || mark?.waiting === true || Boolean(mark?.label), (el) =>
       el.child(
         text(
-          String(count),
+          mark?.label || String(count),
           "mono",
           11,
           mark?.waiting === true ? k.needs : k.accent,

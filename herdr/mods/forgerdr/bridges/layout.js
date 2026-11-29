@@ -2,7 +2,7 @@
 // sidebar's width, not a flag, so dragging its edge narrows it too, and folding keeps the width it had in the same shared
 // keys the app's mods read.
 import { layout, run, setShared, settings, shared } from "herdr";
-import { PANEL_MAXIMIZED, wantsMaximized } from "../sessions.js";
+import { PANEL_MAXIMIZED, SIDE_PANEL, wantsMaximized } from "../sessions.js";
 
 /**
  * @typedef {{ id?: string, type?: string, active?: string, hidden?: boolean, size?: { px?: number }, content?: unknown, children?: LayoutNode[] }} LayoutNode
@@ -39,13 +39,15 @@ export const shownLayout = () =>
  */
 export const layoutNode = (id) => nodeIn(shownLayout(), id);
 
-/** The side panels the human keeps on the session bar (the app's welcome and settings set them). */
-export const enabledPanels = () =>
+/**
+ * The side panels the session bar switches: the ones the human keeps (the app's welcome and settings set them), and
+ * Git, forgerdr's own, which the app does not know.
+ */
+export const enabledPanels = () => {
   // The app's own mods write this key, always as a list of panel ids.
-  /** @type {string[] | null} */ (shared("workspace.panels")) ?? [
-    "files",
-    "changes",
-  ];
+  const kept = /** @type {string[] | null} */ (shared("workspace.panels"));
+  return [...(kept ?? ["files", "changes"]), SIDE_PANEL.git];
+};
 
 /**
  * Window px per layout px: the app's zoom, which settings() carries. A press's place and a measured size come in

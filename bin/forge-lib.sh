@@ -81,6 +81,25 @@ forge_die() {
   exit 1
 }
 
+# A diff cut to what the forgerdr mod can read: past <max> lines or <bytes> bytes it stops, its last line saying so, and
+# a line past <wide> characters is cut too. Arguments: max, bytes, wide.
+forge_cut_diff() {
+  LC_ALL=C awk -v max="$1" -v bytes="$2" -v wide="$3" '
+    NR > max { print "\\ forgerdr: cut at " max " lines"; exit }
+    {
+      line = $0
+      if (length(line) > wide) {
+        # Bytes, here: what is left of a character cut in two goes too.
+        line = substr(line, 1, wide)
+        sub(/[\300-\367][\200-\277]*$/, "", line)
+        line = line "… (line cut)"
+      }
+      size += length(line) + 1
+    }
+    size > bytes { print "\\ forgerdr: cut at " bytes " bytes"; exit }
+    { print line }'
+}
+
 # The sha256 of what it reads, in hex: sha256sum where there is one (Linux, recent macOS), shasum on older macOS.
 forge_sha256() {
   if command -v sha256sum >/dev/null 2>&1; then sha256sum; else shasum -a 256; fi | cut -d' ' -f1
@@ -500,14 +519,15 @@ forge_detect_repos() {
   done
 }
 
-# Base branch of a repository: develop when the remote has it, the remote HEAD otherwise.
+# Base branch of a repository: develop when the remote has it, the remote HEAD otherwise, read whole: its --short form
+# turns into remotes/origin/<x> once a tag origin/<x> exists, which a branch of that name on origin would answer for.
 forge_base_branch() {
   local repo="$1" head
   if git -C "$repo" show-ref --verify --quiet refs/remotes/origin/develop; then
     echo develop
     return
   fi
-  head="$(git -C "$repo" symbolic-ref --short refs/remotes/origin/HEAD 2>/dev/null)" && { printf '%s\n' "${head#origin/}"; return; }
+  head="$(git -C "$repo" symbolic-ref refs/remotes/origin/HEAD 2>/dev/null)" && { printf '%s\n' "${head#refs/remotes/origin/}"; return; }
   echo main
 }
 
@@ -517,7 +537,7 @@ forge_production_branch() {
   for name in main master; do
     git -C "$repo" show-ref --verify --quiet "refs/remotes/origin/$name" && { printf '%s\n' "$name"; return; }
   done
-  head="$(git -C "$repo" symbolic-ref --short refs/remotes/origin/HEAD 2>/dev/null)" && { printf '%s\n' "${head#origin/}"; return; }
+  head="$(git -C "$repo" symbolic-ref refs/remotes/origin/HEAD 2>/dev/null)" && { printf '%s\n' "${head#refs/remotes/origin/}"; return; }
   echo main
 }
 
@@ -710,8 +730,9 @@ forge_claude_base_ref() {
     [ -z "$setting" ] || break
   done
   base="$(forge_base_branch "$root")"
+  # Named in full: a tag named origin/<base>, which a fetch brings from origin, would stand in for the short name.
   if [ "$setting" != head ] && git -C "$root" show-ref --verify --quiet "refs/remotes/origin/$base"; then
-    printf 'origin/%s\n' "$base"
+    printf 'refs/remotes/origin/%s\n' "$base"
   else
     git -C "$from" rev-parse HEAD
   fi
@@ -770,13 +791,14 @@ forge_frontmatter_body() {
   awk 'NR == 1 && $0 == "---" { inside = 1; next } inside && $0 == "---" { inside = 0; next } !inside && (started || NF) { started = 1; print }' "$1"
 }
 
-# Ref a worktree for a branch starts from: the branch on origin when the remote has it, the base otherwise.
+# Ref a worktree for a branch starts from: the branch on origin when the remote has it, the base otherwise. Named in
+# full: a tag named origin/<branch>, which a fetch brings from origin, would stand in for the short name.
 forge_start_ref() {
   local repo="$1" branch="$2" base="$3"
   if git -C "$repo" show-ref --verify --quiet "refs/remotes/origin/$branch"; then
-    printf 'origin/%s\n' "$branch"
+    printf 'refs/remotes/origin/%s\n' "$branch"
   else
-    printf 'origin/%s\n' "$base"
+    printf 'refs/remotes/origin/%s\n' "$base"
   fi
 }
 

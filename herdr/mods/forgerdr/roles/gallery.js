@@ -10,6 +10,7 @@ import {
   STRIP_STATE,
   TASK_CELL,
 } from "../floor.js";
+import { CHIP, graphRows, laneStart } from "../git-panel.js";
 import { IDE_LABEL } from "../ide.js";
 import {
   floorButton,
@@ -33,6 +34,14 @@ import {
   stageCell,
   untrackedRow,
 } from "../kit/floor.js";
+import {
+  branchRow,
+  commitLine,
+  commitMeta,
+  conflictRow,
+  sectionHead,
+  stashRow,
+} from "../kit/git-panel.js";
 import { heatMeter, steppedBar } from "../kit/meters.js";
 import { SIGN, sign } from "../kit/motion.js";
 import {
@@ -706,6 +715,143 @@ const securityPieces = () => {
   ]);
 };
 
+// A small history drawn as the Git panel draws it: a merge, the branch it brought in, and a tip of its own.
+const GALLERY_GRAPH = graphRows(
+  [
+    {
+      at: 0,
+      author: "Gn0m0-dei",
+      parents: ["b", "f"],
+      sha: "m",
+      subject: "merge feature/login",
+    },
+    {
+      at: 0,
+      author: "Gn0m0-dei",
+      parents: ["e"],
+      sha: "f",
+      subject: "login form",
+    },
+    {
+      at: 0,
+      author: "Gn0m0-dei",
+      parents: ["a"],
+      sha: "t",
+      subject: "topic of its own",
+    },
+    {
+      at: 0,
+      author: "Gn0m0-dei",
+      parents: ["a"],
+      sha: "e",
+      subject: "login api",
+    },
+    {
+      at: 0,
+      author: "Gn0m0-dei",
+      parents: ["a"],
+      sha: "b",
+      subject: "fix the header",
+    },
+    { at: 0, author: "Gn0m0-dei", parents: [], sha: "a", subject: "first" },
+  ],
+  laneStart(),
+).rows;
+
+const GALLERY_SUBJECTS = [
+  "merge feature/login",
+  "login form",
+  "topic of its own",
+  "login api",
+  "fix the header",
+  "first",
+];
+
+/** @type {Record<string, import("../git-panel.js").Chip[]>} */
+const GALLERY_CHIPS = {
+  a: [{ kind: CHIP.tag, name: "v1.0.0" }],
+  f: [{ kind: CHIP.remote, name: "origin/feature/login" }],
+  m: [
+    { kind: CHIP.local, name: "main", worktree: "/r/api" },
+    { kind: CHIP.remote, name: "origin/main" },
+  ],
+  t: [{ kind: CHIP.local, name: "topic", worktree: "/r/api-topic" }],
+};
+
+/** @type {import("../changes.js").SessionOption[]} */
+const GALLERY_SESSIONS = [
+  {
+    kind: "session",
+    sendable: true,
+    status: "working",
+    terminal: "t1",
+    title: "claude · topic",
+    where: "api-topic · topic",
+  },
+];
+
+const gitPieces = () =>
+  section("GIT", [
+    v_flex()
+      .w(640)
+      .bg(tokens().bg1)
+      .children(
+        GALLERY_GRAPH.map((graphRow, index) =>
+          commitLine({
+            age: ["2h", "3h", "1d", "1d", "2d", "3w"][index] ?? "",
+            author: "Gn0m0-dei",
+            chips: GALLERY_CHIPS[graphRow.sha] ?? [],
+            current: "main",
+            lanes: 3,
+            row: graphRow,
+            selected: index === 1,
+            sessionsAt: (top) =>
+              top === "/r/api-topic" ? GALLERY_SESSIONS : [],
+            subject: GALLERY_SUBJECTS[index] ?? "",
+          }),
+        ),
+      ),
+    v_flex()
+      .w(300)
+      .bg(tokens().bg1)
+      .child(sectionHead("Local", 3, true))
+      .child(
+        branchRow({
+          current: true,
+          mark: "↓2 ↑1",
+          name: "main",
+          remote: false,
+          sessions: [],
+          worktree: "api",
+        }),
+      )
+      .child(
+        branchRow({
+          current: false,
+          mark: "",
+          name: "topic",
+          remote: false,
+          sessions: GALLERY_SESSIONS,
+          worktree: "api-topic",
+        }),
+      )
+      .child(sectionHead("Origin", 2, false))
+      .child(sectionHead("Stashes", 1, true))
+      .child(stashRow("stash@{0}", "WIP on main: 1a2b3c4 fix the header"))
+      .child(conflictRow("src/login/form.tsx")),
+    v_flex()
+      .w(420)
+      .child(
+        commitMeta({
+          age: "3h",
+          author: "Gn0m0-dei",
+          parents: 2,
+          sha: "1a2b3c4d5e6f7a8b",
+          subject: "merge feature/login",
+        }),
+      ),
+  ]);
+
 const page = () =>
   v_flex()
     .id("gallery")
@@ -722,6 +868,7 @@ const page = () =>
     .child(floorPieces())
     .child(reviewPieces())
     .child(securityPieces())
+    .child(gitPieces())
     .child(sprites())
     .child(icons());
 
