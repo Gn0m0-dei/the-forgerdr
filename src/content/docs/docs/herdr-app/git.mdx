@@ -16,20 +16,23 @@ The panel opens **in the panes' place**, since a graph beside its branches needs
 - **Every branch at once:** the commits of your local branches, of origin's and of the tags, newest first, each branch in a lane of its colour, the merges drawn where they join. A checkout with no branch on (a rebase midway) shows its commits too. Nothing else is drawn: not the stash, not a review round's snapshots, not GitHub's pull refs.
 - **Chips** name what points at a commit: a local branch (lit when it is the branch of the checkout you act in, `⌂` when a checkout has it open, the golems at work there beside it), origin's branch, a tag, and a checkout's `HEAD` when it is on no branch.
 - A **long history** is read in batches as you scroll, so the panel opens at once on any repository.
-- **A click on a commit** shows its files and its diff below the graph, a merge's against its first parent; a click on a file folds it; `✕` closes the diff.
+- **A click on a commit** shows its files and its diff below the graph, a merge's against its first parent; a click on a file folds it; `✕` closes the diff. A line longer than the view scrolls sideways, as in [Changes](../changes/#one-list-folding-three-ways): its file's code moves under its line numbers.
+- **A double click** checks out what it lands on: the branch whose chip is under the pointer, yours or origin's, as the column does; anywhere else on the row, the commit, leaving the checkout on no branch. On the commit the checkout is already on, it does nothing.
 - **The line between the graph and the column** drags, to give either more room; the column keeps its width.
 
 ## The column
 
-- **Local:** each branch, how far it is from its upstream (`↓` `↑`), the folder of the checkout that has it open and the golems at work in that checkout. A click goes to its commit in the graph.
+- **Local:** each branch, how far it is from its upstream (`↓` `↑`), the folder of the checkout that has it open and the golems at work in that checkout. The branch of the checkout you act in shows by its lit icon.
 - **Origin:** origin's branches.
 - **Stashes**, when there are any.
 
-Each part folds under its head.
+Each part folds under its head. A click on a row, or a right click, lights it and takes the graph to its commit; **a double click checks it out**, a local branch or origin's, as its menu's `Check out` does, asking what that asks.
 
 ## Which checkout it acts in, and which repository it shows
 
-Every operation runs **in the checkout of the space on show**: open another worktree's space and the panel acts there. The head names that checkout and its branch. A branch another checkout has open is never switched to or deleted from here: its menu offers `Show its space` instead.
+Every operation runs **in the checkout of the space on show**: open another worktree's space and the panel acts there. The head names that checkout and its branch.
+
+git keeps a branch open in one checkout at a time. A branch another worktree has open is checked out or deleted here by **removing that worktree first**, after asking, and only when it holds no uncommitted work, no unsaved file in its IDE and no golem at work, as [removing a worktree by hand](../start-work/#make-and-remove-a-worktree-by-hand) does; its spaces close with it. The main checkout is never removed: a branch open there offers `Show its space` instead. The branch of the checkout you act in is neither checked out nor deleted from here.
 
 In a [parent folder of repositories](../../way-of-working/parent-folders/), a list at the top of the panel, with a search, picks the repository shown. It follows the space on show; once you pick one by hand, it stays on it for that space. Each repository in the list tells how far its open branches are from origin and whether an operation stopped in one of its checkouts.
 
@@ -39,14 +42,14 @@ Only what applies where you click, and nothing that talks to origin in a reposit
 
 | On | It offers |
 |---|---|
-| A local branch | `Switch to` it (or `Show its space`), `Rebase` the branch you are on onto it, `Merge` it into the branch you are on, `Pull` it (in its own checkout), `Push` it (its upstream set), `Force push with lease`, `Force push`, a new branch from it, a new worktree on it, `Delete` it |
-| Origin's branch | `Check out` a local branch that follows it, a new worktree on it, rebase onto it, merge it, `Delete` it on origin |
-| A commit | `Cherry-pick` it, `Revert` it, `Reset` the branch you are on to it (`soft`, `mixed`, `hard`), a new branch or a new tag there |
+| A local branch | `Check out` it (from the worktree that has it open, removing it; or `Show its space`), `Rebase` the branch you are on onto it, `Merge` it into the branch you are on, `Pull` it (in its own checkout; open in none, up to origin's when that is a fast-forward), `Push` it (its upstream set), `Force push with lease`, `Force push`, `Set upstream…` and `Unset upstream`, a new branch from it, `Rename…`, a new worktree on it, `Remove worktree…`, `Delete` it |
+| Origin's branch | `Check out` it (the local branch of its name when there is one, else a new local branch that follows it), a new worktree on it, rebase onto it, merge it, `Delete` it on origin |
+| A commit | `Check out this commit` (on no branch), `Cherry-pick` it, `Revert` it, `Reset` the branch you are on to it (`soft`, `mixed`, `hard`), a new branch or a new tag there |
 | A stash | `Apply` it in the checkout, `Drop` it |
 | The head of the local branches | delete every branch merged into the base that no checkout has open |
 | A file in conflict | see [Conflicts](#conflicts) |
 
-`Force push with lease` sends only while origin still has what the panel last read; if someone pushed in between, git refuses and nothing is lost. A new branch or tag asks for its name. A new worktree on a branch only origin has makes the local branch that follows it, opened as a space with a shell.
+`Force push with lease` sends only while origin still has what the panel last read; if someone pushed in between, git refuses and nothing is lost. A new branch or tag, a new name and an upstream are asked in a dialog that opens on its field: a rename starts from the branch's name, an upstream from origin's branch of the same name. `Pull` on a branch no checkout has open moves it to origin's without checking it out, and says so when the two went apart. `Remove worktree…` opens the forge's own [Remove worktree](../start-work/#make-and-remove-a-worktree-by-hand) dialog. A new worktree on a branch only origin has makes the local branch that follows it, opened as a space with a shell.
 
 ## What asks first
 
@@ -55,15 +58,16 @@ There is no undo, so these ask before they run, saying what is lost:
 - a **hard reset**: what the checkout holds uncommitted is thrown away;
 - **both force pushes**: origin's branch becomes yours;
 - **deleting a branch with commits pushed nowhere**, and **deleting a branch on origin**;
+- **removing a worktree to check out or delete its branch**: its folder goes, and the spaces open on it close;
 - **cleaning the merged branches**, with their names;
 - **dropping a stash**;
-- a **rebase or a reset of a checkout an AI session is at work in**, naming the session, since it rewrites the files under it.
+- a **checkout, a rebase or a reset of a checkout an AI session is at work in**, naming the session, since it changes the files under it.
 
-The rest runs on the click. Operations run one at a time, in the order you picked them; what happened shows at the top of the panel, git's own words when it refused.
+The rest runs on the click. Operations run one at a time, in the order you picked them; what was done shows at the top of the panel. **What could not be done opens a dialog** that says so and why, in git's own words, with the files it names listed apart, and nothing is left half done: a checkout that would overwrite your changes, or a worktree that holds work, stops before anything moves.
 
 ## When origin asks for a password
 
-The panel never lets git ask where nobody can answer. When a fetch, a pull or a push needs a password, a username or an SSH passphrase, the panel says so and offers `Open in a terminal`, which runs the same operation in a tab of the space, where git can ask.
+The panel never lets git ask where nobody can answer. When a fetch, a pull or a push needs a password, a username or an SSH passphrase, the panel says so (in the dialog of what failed, or at its top for a fetch) and offers `Open in a terminal`, which runs the same operation in a tab of the space, where git can ask.
 
 ## A fetch in the background
 
