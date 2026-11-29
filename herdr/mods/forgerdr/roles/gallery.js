@@ -837,7 +837,12 @@ const gitPieces = () =>
       )
       .child(sectionHead("Origin", 2, false))
       .child(sectionHead("Stashes", 1, true))
-      .child(stashRow("stash@{0}", "WIP on main: 1a2b3c4 fix the header"))
+      .child(
+        stashRow({
+          message: "WIP on main: 1a2b3c4 fix the header",
+          ref: "stash@{0}",
+        }),
+      )
       .child(conflictRow("src/login/form.tsx")),
     v_flex()
       .w(420)

@@ -3,13 +3,14 @@
 # operations the panel offers. Reads write nothing under .git (no index refresh, no lock, no fsmonitor cookie), which
 # the Changes panel watches.
 #   refs <repo>              JSON {repo, base, origin, head: {<top>: {branch, sha, op, conflicts}}, local: [{name, sha,
-#                            upstream, ahead, behind, worktree, merged}], remote: [{name, sha}], tags: [{name, sha}],
+#                            upstream, ahead, behind, worktree, held, merged}], remote: [{name, sha}], tags: [{name, sha}],
 #                            stashes: [{ref, sha, message}]}. A branch whose upstream origin deleted has none.
 #                            head has one entry per checkout, the main one first:
 #                            branch is null when detached; op is rebase, merge, cherry-pick, revert or null; conflicts
 #                            are the paths git left unmerged. base is the forgerdr base (forge_base_branch); a branch is
-#                            merged when the base on origin (else the local one) holds it, it is not the base and no
-#                            checkout has it open. remote lists origin's branches, its HEAD left out.
+#                            held when the base on origin (else the local one) holds it and it is not the base, and
+#                            merged when it is held and no checkout has it open. remote lists origin's branches, its
+#                            HEAD left out.
 #   graph <repo> <skip> <max> JSON [{sha, parents, author, at, subject}]: the local branches', origin's and the tags',
 #                            and a detached checkout's own, newest first in topological order; no other ref (the stash,
 #                            a review round's snapshot, a pull ref); a batch of max commits after the first skip.
@@ -18,15 +19,24 @@
 #                            and a line past 4000 characters is cut too.
 #   fetch <repo>             fetches origin, pruning what it deleted.
 #   run <checkout> <op> ...  one operation of the panel, in a checkout's folder:
-#                              switch <branch> | track <origin/branch> (the local branch that follows it) |
+#                              switch <branch> [<worktree>] | track <origin/branch> (the local branch that follows it) |
+#                              detach <commit> | rename <branch> <new name> | upstream <branch> <origin's branch> |
+#                              unset-upstream <branch> | fast-forward <branch> (open nowhere, to origin's, never more) |
 #                              branch <name> <commit> | tag <name> <commit> | rebase <onto> | merge <branch> | pull |
 #                              push <branch> (its upstream set) | push-lease <branch> <sha origin had when it was seen> |
-#                              push-force <branch> | delete <branch> | delete-force <branch> | delete-remote <branch> |
+#                              push-force <branch> | delete <branch> [<worktree>] |
+#                              delete-force <branch> [<worktree>] | delete-remote <branch> |
 #                              clean <branch>... (each held by the base, on origin else local, checked before any goes) |
 #                              cherry-pick <commit> | revert <commit> | reset <soft|mixed|hard> <commit> |
 #                              stash-apply <stash> <sha> | stash-drop <stash> <sha> (refused when the stash at that
 #                              place is no longer the commit read: every checkout and session shares the stack) |
 #                              ours <path> | theirs <path> | resolve <path> | continue | abort
+#                            switch, delete and delete-force given the linked worktree that has the branch open remove
+#                            it first, as bin/forge-worktree-remove.sh does, which refuses uncommitted work; never the
+#                            main checkout, nor the checkout acted in. Before it goes, switch is refused when the
+#                            checkout acted in is in the middle of an operation or would lose local changes, and delete
+#                            when it would not delete the branch. delete takes a branch the base holds whatever HEAD is
+#                            on (nothing is lost), else as git branch -d does.
 #                            git's own words for one, on stderr, never an editor or a prompt: what talks to origin runs
 #                            with GIT_TERMINAL_PROMPT=0. Exits 0 when done, 3 when origin asked for credentials nobody
 #                            can type here (the panel offers a terminal), 1 otherwise.
@@ -124,9 +134,10 @@ refs() {
         def count($word): (capture($word + " (?<n>[0-9]+)").n // "0") | tonumber;
         [inputs | split("\t") | . as [$name, $sha, $upstream, $track]
           | ($heads | map(select(.branch == $name)) | first | .top) as $worktree
+          | ($name != $base and ($merged | index([$name]) != null)) as $held
           | {name: $name, sha: $sha, upstream: (if $upstream == "" or $track == "gone" then null else $upstream end),
              ahead: ($track | count("ahead")), behind: ($track | count("behind")), worktree: $worktree,
-             merged: ($name != $base and $worktree == null and ($merged | index([$name]) != null))}]' \
+             held: $held, merged: ($held and $worktree == null)}]' \
     > "$scratch/local"
   read_git "$repo" for-each-ref --format='%(refname)%09%(objectname)' refs/remotes/origin \
     | jq -cRn '[inputs | split("\t") | select(.[0] != "refs/remotes/origin/HEAD")
@@ -245,6 +256,79 @@ clean() {
   change "$top" branch -D "$@"
 }
 
+# The branch of origin a local one follows, in full; dies when it follows none there.
+origin_merge() {
+  local top="$1" branch="$2"
+  [ "$(git -C "$top" config "branch.$branch.remote" 2>/dev/null)" = origin ] || forge_die "$branch follows no branch of origin"
+  git -C "$top" config "branch.$branch.merge" || forge_die "$branch follows no branch of origin"
+}
+
+# Dies when a checkout of the repository has a branch open.
+open_nowhere() {
+  local top="$1" branch="$2" folder name sha
+  while IFS="$FIELD" read -r folder name sha; do
+    [ "$name" != "$branch" ] || forge_die "$branch is open in $folder: pull it there"
+  done < <(checkouts_of "$top")
+}
+
+# Brings a branch open nowhere to what origin has of the branch it follows, only when that is a fast-forward: git fetch
+# refuses anything else.
+fast_forward() {
+  local top="$1" branch="$2" merge status=0
+  merge="$(origin_merge "$top" "$branch")"
+  open_nowhere "$top" "$branch"
+  (remote "$top" fetch origin "$merge:refs/heads/$branch") || status=$?
+  [ "$status" -ne 0 ] || return 0
+  [ "$status" -ne "$NEEDS_CREDENTIALS" ] || exit "$NEEDS_CREDENTIALS"
+  ! grep -qs 'non-fast-forward' "$scratch/stderr" || forge_die "$branch is not a fast-forward of origin's: rebase or merge it in a checkout"
+  exit 1
+}
+
+# Removes the linked worktree that has a branch open, so the branch can be checked out or deleted elsewhere, as the
+# forge's Remove worktree does: bin/forge-worktree-remove.sh refuses uncommitted work, a golem at work there and unsaved
+# files in its IDE, and closes its spaces. Never the main checkout, nor a worktree that no longer has that branch open.
+free_branch() {
+  local top="$1" branch="$2" worktree="$3" folder name sha main=""
+  [ "$worktree" != "$top" ] || forge_die "$worktree is the checkout this acts in; remove it from its space"
+  while IFS="$FIELD" read -r folder name sha; do
+    [ -n "$main" ] || main="$folder"
+    [ "$folder" = "$worktree" ] || continue
+    [ "$folder" != "$main" ] || forge_die "$worktree is the main checkout: change its branch in its own space"
+    [ "$name" = "$branch" ] || forge_die "$worktree does not have $branch open any more: read again"
+    "$plugin_root/bin/forge-worktree-remove.sh" "$worktree" >/dev/null || forge_die "$worktree stays, and so does $branch"
+    return 0
+  done < <(checkouts_of "$top")
+  forge_die "$worktree is not a checkout of this repository"
+}
+
+# Whether the base (on origin, else the local one) holds a branch: deleting it loses nothing, whatever HEAD is on.
+held_by_base() {
+  local top="$1" branch="$2" into
+  into="$(merged_into "$top" "$(forge_base_branch "$top")")"
+  [ -n "$into" ] && git -C "$top" merge-base --is-ancestor "refs/heads/$branch" "$into" 2>/dev/null
+}
+
+# Dies unless delete would delete a branch: the base holds it, or git branch -d would take it (merged into its
+# upstream when that is there, else into HEAD). Asked before its worktree goes, so a refusal leaves both.
+deletable() {
+  local top="$1" branch="$2" into
+  ! held_by_base "$top" "$branch" || return 0
+  into="$(git -C "$top" for-each-ref --format='%(upstream)' "refs/heads/$branch")"
+  if [ -z "$into" ] || ! git -C "$top" show-ref --verify --quiet "$into"; then into=HEAD; fi
+  git -C "$top" merge-base --is-ancestor "refs/heads/$branch" "$into" || forge_die "$branch is not fully merged; its worktree stays"
+}
+
+# Dies unless the checkout acted in can switch to a branch: in the middle of no operation, and no local change or
+# untracked file there that the switch would overwrite (git read-tree's dry run, the merge git switch makes). Asked
+# before the branch's worktree goes, so a refusal leaves it.
+switchable() {
+  local top="$1" branch="$2" state
+  state="$(op_of "$top")"
+  [ -z "$state" ] || forge_die "$top is in the middle of a $state: continue or abort it first; the worktree stays"
+  git -C "$top" update-index -q --refresh >/dev/null 2>&1 || true
+  git -C "$top" read-tree -m -u -n HEAD "refs/heads/$branch" || forge_die "the switch would overwrite changes in $top; the worktree stays"
+}
+
 # Dies unless an operation was given exactly so many arguments.
 takes() {
   [ "$1" -eq "$2" ] || forge_die "$3 takes $1 argument(s)"
@@ -261,8 +345,30 @@ run_op() {
     *) plain "$@" ;;
   esac
   case "$op" in
-    switch) takes 1 $# "$op"; change "$top" switch "$1" ;;
+    switch | delete | delete-force)
+      [ $# -eq 1 ] || [ $# -eq 2 ] || forge_die "$op takes a branch, and the worktree that has it open when it goes first"
+      if [ $# -eq 2 ]; then
+        case "$op" in
+          switch) switchable "$top" "$1" ;;
+          delete) deletable "$top" "$1" ;;
+        esac
+        free_branch "$top" "$1" "$2"
+      fi
+      case "$op" in
+        switch) change "$top" switch "$1" ;;
+        # git branch -d looks at HEAD or the upstream alone: a branch the base holds goes too.
+        delete) if held_by_base "$top" "$1"; then change "$top" branch -D "$1"; else change "$top" branch -d "$1"; fi ;;
+        *) change "$top" branch -D "$1" ;;
+      esac ;;
     track) takes 1 $# "$op"; change "$top" switch --track "$1" ;;
+    detach) takes 1 $# "$op"; change "$top" switch --detach "$1" ;;
+    rename) takes 2 $# "$op"; change "$top" branch -m "$1" "$2" ;;
+    upstream)
+      takes 2 $# "$op"
+      git -C "$top" show-ref --verify --quiet "refs/remotes/origin/$2" || forge_die "origin has no branch $2"
+      change "$top" branch --set-upstream-to="refs/remotes/origin/$2" "$1" ;;
+    unset-upstream) takes 1 $# "$op"; change "$top" branch --unset-upstream "$1" ;;
+    fast-forward) takes 1 $# "$op"; fast_forward "$top" "$1" ;;
     branch) takes 2 $# "$op"; change "$top" branch --no-track "$1" "$2" ;;
     tag) takes 2 $# "$op"; change "$top" tag "$1" "$2" ;;
     rebase) takes 1 $# "$op"; change "$top" rebase "$1" ;;
@@ -273,8 +379,6 @@ run_op() {
       takes 2 $# "$op"
       remote "$top" push --force-with-lease="refs/heads/$1:$2" origin "refs/heads/$1:refs/heads/$1" ;;
     push-force) takes 1 $# "$op"; remote "$top" push --force origin "refs/heads/$1:refs/heads/$1" ;;
-    delete) takes 1 $# "$op"; change "$top" branch -d "$1" ;;
-    delete-force) takes 1 $# "$op"; change "$top" branch -D "$1" ;;
     # Origin's branch by its full name: a short one deletes origin's tag of that name once its branch is gone.
     delete-remote) takes 1 $# "$op"; remote "$top" push origin --delete "refs/heads/$1" ;;
     clean) [ $# -gt 0 ] || forge_die "clean takes the branches to delete"; clean "$top" "$@" ;;

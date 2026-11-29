@@ -3,7 +3,7 @@
 // stash and a file in conflict. Plain values in, an element out; the role makes them controls.
 import { h_flex, v_flex } from "gpui-base";
 import { div, PathBuilder } from "gpui-kit";
-import { CHIP, GRAPH } from "../git-panel.js";
+import { CHIP, CHIP_ROW, GRAPH } from "../git-panel.js";
 import { ICON, icon } from "./sprites.js";
 import { fill, text } from "./text.js";
 import { FONT, NONE, tokens, toneColour, toneOf } from "./tokens.js";
@@ -18,11 +18,9 @@ import { FONT, NONE, tokens, toneColour, toneOf } from "./tokens.js";
 // A commit's dot, and the width of its lines.
 const DOT = 10;
 const STROKE = 2;
-// How far a row's text sits from the lanes drawn, and the widths of its author and age.
-const GAP = 6;
+// The widths of a row's author and age.
 const AUTHOR = 96;
 const AGE = 36;
-const CHIP_WIDTH = 150;
 
 /** @param {number} lane its middle, across the row */
 const laneX = (lane) => lane * GRAPH.lane + GRAPH.lane / 2;
@@ -116,13 +114,13 @@ export const refChip = (chip, current, sessions = []) => {
   const open = chip.kind === CHIP.local && chip.worktree !== null;
   return h_flex()
     .flex_none()
-    .max_w(CHIP_WIDTH)
+    .max_w(CHIP_ROW.most)
     .items_center()
-    .gap(4)
-    .px(5)
+    .gap(CHIP_ROW.inner)
+    .px(CHIP_ROW.pad)
     .h(18)
     .bg(current ? k.accent : k.bg2)
-    .border(1)
+    .border(CHIP_ROW.border)
     .border_color(edge[chip.kind])
     .when(chip.kind === CHIP.tag, (el) =>
       el.child(text("TAG", "display", 7, k.done)),
@@ -132,14 +130,16 @@ export const refChip = (chip, current, sessions = []) => {
         .min_w(0)
         .truncate()
         .font_family(FONT.mono)
-        .text_size(10)
+        .text_size(CHIP_ROW.text)
         .text_color(
           current ? k.onAccent : chip.kind === CHIP.remote ? k.muted : k.fg,
         )
         .child(chip.name),
     )
     .when(open, (el) =>
-      el.child(text("⌂", "mono", 10, current ? k.onAccent : k.muted)),
+      el.child(
+        text("⌂", "mono", CHIP_ROW.text, current ? k.onAccent : k.muted),
+      ),
     )
     .children(
       sessions.map((session) =>
@@ -181,8 +181,8 @@ export const commitLine = ({
     .w_full()
     .h(GRAPH.row)
     .items_center()
-    .gap(GAP)
-    .pl(6)
+    .gap(CHIP_ROW.gap)
+    .pl(CHIP_ROW.edge)
     .pr(8)
     .bg(selected ? k.selected : NONE)
     .child(graphCell(row, lanes))
@@ -245,8 +245,9 @@ export const sectionHead = (label, count, open) => {
  * @property {string} mark how far it is from its upstream (aheadBehind), "" when even or with none
  * @property {string | null} worktree the folder name of the checkout that has it open
  * @property {SessionOption[]} sessions the AI sessions at work in that checkout
- * @property {boolean} current the checkout acted in's
+ * @property {boolean} current the checkout acted in's: its icon lit
  * @property {boolean} remote origin's
+ * @property {boolean} [picked] the row the human clicked last: lit as a selection
  */
 
 /**
@@ -261,6 +262,7 @@ export const branchRow = ({
   sessions,
   current,
   remote,
+  picked = false,
 }) => {
   const k = tokens();
   return h_flex()
@@ -270,7 +272,7 @@ export const branchRow = ({
     .gap(6)
     .pl(22)
     .pr(8)
-    .bg(current ? k.selected : NONE)
+    .bg(picked ? k.selected : NONE)
     .child(icon(ICON.branch, current ? k.accent : k.muted))
     .child(fill(name, "mono", 12, remote ? k.muted : k.fg))
     .children(
@@ -294,11 +296,17 @@ export const branchRow = ({
 };
 
 /**
- * A stash in the column: its ref and what git says of it.
- * @param {string} ref
- * @param {string} message
+ * @typedef {object} StashRowProps
+ * @property {string} ref its place
+ * @property {string} message what git says of it
+ * @property {boolean} [picked] the row the human clicked last: lit as a selection
  */
-export const stashRow = (ref, message) => {
+
+/**
+ * A stash in the column: its ref and what git says of it.
+ * @param {StashRowProps} props
+ */
+export const stashRow = ({ ref, message, picked = false }) => {
   const k = tokens();
   return h_flex()
     .w_full()
@@ -307,6 +315,7 @@ export const stashRow = (ref, message) => {
     .gap(6)
     .pl(22)
     .pr(8)
+    .bg(picked ? k.selected : NONE)
     .child(text(ref, "mono", 11, k.muted))
     .child(fill(message, "ui", 11, k.fg));
 };

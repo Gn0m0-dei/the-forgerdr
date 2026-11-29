@@ -54,6 +54,7 @@ import {
   ROW_HEIGHT,
   rowAt,
   sessionOptions,
+  topsOf,
 } from "../changes.js";
 import { counted } from "../format.js";
 import {
@@ -61,12 +62,15 @@ import {
   aheadBehind,
   COLUMN,
   COLUMN_ROW,
+  checkoutItem,
   chipsBySha,
   columnRows,
   commitAge,
   conflictsPrompt,
+  failureText,
   GIT_OP,
   GRAPH,
+  graphCheckoutItem,
   graphRows,
   laneStart,
   repoOf,
@@ -93,10 +97,20 @@ import { diffLine, fileHeader, hunkHead } from "../kit/review.js";
 import { ICON, icon, iconButton } from "../kit/sprites.js";
 import { fill, text, wrapped } from "../kit/text.js";
 import { tokens } from "../kit/tokens.js";
-import { diffRows, parseDiff, sendableTo } from "../round.js";
+import {
+  codeRoom,
+  diffRows,
+  longestLine,
+  parseDiff,
+  sendableTo,
+  shownShift,
+  sideDelta,
+  sideScroll,
+} from "../round.js";
 import { SIDE_PANEL } from "../sessions.js";
 import { AT_WORK } from "../worktrees.js";
-import { openGitMenu } from "./git-menu.js";
+import { openGitAsk } from "./git-ask.js";
+import { openGitMenu, performGitAction } from "./git-menu.js";
 
 /** @typedef {import("gpui-kit").AsyncContext} AsyncContext */
 /** @typedef {import("gpui-kit").Context} Context */
@@ -132,6 +146,17 @@ const CONFLICTS_SHOWN = 5;
 // What the panel keeps in its own storage: the AI session the conflicts went to last, and the column's width.
 const STORE = Object.freeze({ column: "git.split", session: "git.session" });
 const DIM = 0.45;
+// The presses a double click is.
+const DOUBLE_CLICK = 2;
+// The panel's border, on each side.
+const PANEL_BORDER = 2;
+
+/**
+ * The AI session at work among a checkout's, by its title.
+ * @param {SessionOption[]} sessions
+ */
+const workingIn = (sessions) =>
+  sessions.find(({ status }) => AT_WORK.has(status))?.title ?? null;
 
 /**
  * The shown forge's repository as the panel shows it: its refs as the session bar's copy read them, and when.
@@ -252,6 +277,8 @@ export const gitPanel = (cx) => {
   let shutFiles = new Set();
   /** @type {Set<string>} the parts of the column folded */
   let shutParts = new Set();
+  // The column's row clicked last, by its key: lit until another is.
+  let picked = "";
   let picking = false;
   let pickingSession = false;
   let pickedSession = stored(STORE.session);
@@ -314,15 +341,11 @@ export const gitPanel = (cx) => {
     laidFor = key;
     const rows = columnRows(shown.refs, shutParts);
     const heights = rows.map((row) => row.height);
-    let top = 0;
     laid = {
       chips: chipsBySha(shown.refs),
       heights,
       rows,
-      tops: heights.map((one) => {
-        top += one;
-        return top - one;
-      }),
+      tops: topsOf(heights),
     };
     return true;
   };
@@ -416,12 +439,23 @@ export const gitPanel = (cx) => {
     if (order === null) return;
     running = order.label;
     publishResult(null);
+    // The space shown as it starts: a terminal for credentials opens there, wherever the human is when it ends.
+    const space = shownNow()?.forge.shown ?? "";
     cx.spawn(async (task) => {
       const result = await runOrder(order);
       restampOrders();
       publishResult(result);
       running = "";
       askRefs();
+      // What could not be done says why in a dialog, never in the panel's head, which a long answer would take over.
+      if (!result.ok)
+        openGitAsk({
+          failure: failureText(order, result.message),
+          folder: result.top,
+          kind: "failed",
+          retry: result.retry,
+          space,
+        });
       task.notify();
     });
     cx.notify();
@@ -454,7 +488,11 @@ export const gitPanel = (cx) => {
         const showing = panelOnShow() === SIDE_PANEL.git;
         const look = now === null ? "" : `${now.repo}\n${now.at}`;
         if (look !== seen || (showing && !shown)) {
-          if (now?.repo !== graph.repo) detail = null;
+          if (now?.repo !== graph.repo) {
+            detail = null;
+            // Another repository's rows: a branch of the same name there is not the one clicked.
+            picked = "";
+          }
           seen = look;
           nudge();
         }
@@ -505,6 +543,7 @@ export const gitPanel = (cx) => {
     if (detail?.commit.sha === commit.sha) return;
     detail = { commit, error: "", heights: [], loading: true, rows: [] };
     shutFiles = new Set();
+    detailShifts = new Map();
     cx.spawn(async (task) => {
       try {
         const files = parseDiff(await readShow(shown.repo, commit.sha)).files;
@@ -521,23 +560,60 @@ export const gitPanel = (cx) => {
 
   /** @type {import("../round.js").DiffFile[]} the shown commit's files, kept to fold them */
   let detailFiles = [];
+  // How far each of its files' code is scrolled sideways and how far its longest line reaches, in characters, by
+  // path; where each of its rows starts.
+  /** @type {Map<string, number>} */
+  let detailShifts = new Map();
+  /** @type {Map<string, number>} */
+  let detailReach = new Map();
+  /** @type {number[]} */
+  let detailTops = [];
   /** @param {import("../round.js").DiffFile[]} files */
   const layDetail = (files) => {
     if (detail === null) return;
     detailFiles = files;
+    detailReach = new Map(files.map((file) => [file.path, longestLine(file)]));
     const rows = diffRows(files, {
       collapsed: shutFiles,
       composing: null,
       outdated: [],
       placed: new Map(),
     });
-    detail = {
-      ...detail,
-      error: "",
-      heights: rows.map((row) => DETAIL_HEIGHT[row.kind]),
-      loading: false,
-      rows,
-    };
+    const heights = rows.map((row) => DETAIL_HEIGHT[row.kind]);
+    detailTops = topsOf(heights);
+    detail = { ...detail, error: "", heights, loading: false, rows };
+  };
+
+  /** The width a commit's diff shows its code in: the panel's, less its border. */
+  const detailRoom = () => codeRoom(width - PANEL_BORDER * 2, false);
+
+  /**
+   * A trackpad or a wheel over a file's lines in a commit's diff scrolls its code sideways (round.js sideScroll); its
+   * numbers stay, and the other files keep where they were.
+   * @param {import("gpui-kit").ScrollWheelEvent} event
+   * @param {Context} cx
+   */
+  const detailScrolled = (event, cx) => {
+    const zoom = zoomOf();
+    const down =
+      (event.local_position?.y ?? 0) / zoom + detailScroll.offset().y;
+    const row = detail?.rows[rowAt(detailTops, down)];
+    if (row?.kind !== "line") return;
+    const moved = sideDelta(
+      { x: event.delta.x / zoom, y: event.delta.y / zoom },
+      event.modifiers.shift,
+    );
+    if (moved === 0) return;
+    // Sideways: the list stays where it is.
+    cx.stop_propagation();
+    const path = row.file.path;
+    const longest = detailReach.get(path) ?? 0;
+    const room = detailRoom();
+    const was = shownShift(detailShifts.get(path) ?? 0, longest, room);
+    const now = sideScroll(was, moved, longest, room);
+    if (now === was) return;
+    detailShifts = new Map([...detailShifts, [path, now]]);
+    cx.notify();
   };
 
   /**
@@ -551,9 +627,30 @@ export const gitPanel = (cx) => {
       acting: shown.acting,
       repo: shown.repo,
       target,
-      working:
-        sessions.find(({ status }) => AT_WORK.has(status))?.title ?? null,
+      working: workingIn(sessions),
     });
+
+  /**
+   * What the menu knows, for a double click: the refs, the checkout acted in and the AI session at work there.
+   * @param {Shown} shown
+   * @param {SessionOption[]} sessions the ones at work in the checkout acted in
+   * @returns {import("../git-panel.js").MenuContext}
+   */
+  const clickContext = (shown, sessions) => ({
+    acting: shown.acting,
+    editors: [],
+    refs: shown.refs,
+    working: workingIn(sessions),
+  });
+
+  /**
+   * A double click checks out what it lands on, as the menu's item would, asking what that asks.
+   * @param {Shown} shown
+   * @param {import("../git-panel.js").GitMenuItem | null} item
+   */
+  const checkOut = (shown, item) => {
+    if (item !== null) performGitAction(item.action, shown.repo);
+  };
 
   /**
    * A click in the column: a head folds its part, a branch goes to its commit in the graph.
@@ -564,6 +661,8 @@ export const gitPanel = (cx) => {
   const columnClick = (shown, key, cx) => {
     const row = laid.rows.find((one) => one.key === key);
     if (row === undefined) return;
+    // Lit, so the human sees what a click took, before a double click or a menu does anything with it.
+    if (row.kind !== "section") picked = key;
     if (row.kind === "section") {
       shutParts = new Set(shutParts);
       if (!shutParts.delete(row.part)) shutParts.add(row.part);
@@ -805,13 +904,13 @@ export const gitPanel = (cx) => {
       .when(running !== "", (el) =>
         el.child(text(`${running}…`, "ui", 12, k.muted)),
       )
-      .when(result !== null && running === "", (el) =>
+      .when(result?.ok === true && running === "", (el) =>
         el.child(
           outcome(
-            result?.ok ? `${result.message}: done` : (result?.message ?? ""),
-            result?.ok !== true,
-            result?.retry ?? [],
-            result?.top ?? shown.acting.top,
+            `${result?.message ?? ""}: done`,
+            false,
+            [],
+            shown.acting.top,
             shown.forge.shown,
             "git-result-terminal",
           ),
@@ -1015,14 +1114,15 @@ export const gitPanel = (cx) => {
     /** @param {NativeElement} piece @param {number} height */
     const pointed = (piece, height) =>
       div().w_full().h(height).cursor_pointer().child(piece);
-    /** Each row of the column drawn by its kind. @type {{ readonly [K in ColumnKind]: (row: ColumnRowFields[K]) => NativeElement }} */
+    /** Each row of the column drawn by its kind. @type {{ readonly [K in ColumnKind]: (row: ColumnRowFields[K] & { key: string }) => NativeElement }} */
     const DRAW = {
-      branch: ({ branch }) =>
+      branch: ({ branch, key }) =>
         pointed(
           branchRow({
             current: branch.name === shown.acting.branch,
             mark: aheadBehind(branch),
             name: branch.name,
+            picked: key === picked,
             remote: false,
             sessions:
               branch.worktree === null
@@ -1033,12 +1133,13 @@ export const gitPanel = (cx) => {
           }),
           COLUMN_ROW.item,
         ),
-      remote: ({ ref }) =>
+      remote: ({ key, ref }) =>
         pointed(
           branchRow({
             current: false,
             mark: "",
             name: ref.name,
+            picked: key === picked,
             remote: true,
             sessions: [],
             worktree: null,
@@ -1047,15 +1148,30 @@ export const gitPanel = (cx) => {
         ),
       section: ({ count, label, open }) =>
         pointed(sectionHead(label, count, open), COLUMN_ROW.section),
-      stash: ({ stash }) =>
-        pointed(stashRow(stash.ref, stash.message), COLUMN_ROW.item),
+      stash: ({ key, stash }) =>
+        pointed(
+          stashRow({
+            message: stash.message,
+            picked: key === picked,
+            ref: stash.ref,
+          }),
+          COLUMN_ROW.item,
+        ),
     };
     /**
      * @template {ColumnKind} K
-     * @param {{ kind: K } & ColumnRowFields[K]} row
+     * @param {{ kind: K, key: string } & ColumnRowFields[K]} row
      */
     const draw = (row) => DRAW[row.kind](row);
     const rows = laid.rows;
+    /** @param {import("gpui-kit").MouseButtonEvent} event the row the pointer pressed */
+    const columnRowAt = (event) =>
+      rows[
+        rowAt(
+          laid.tops,
+          (event.local_position?.y ?? 0) / zoomOf() + columnScroll.offset().y,
+        )
+      ];
     return div()
       .id("git-column-box")
       .flex_none()
@@ -1065,13 +1181,33 @@ export const gitPanel = (cx) => {
       .border_l(2)
       .border_color(k.line)
       .on_mouse_down("right", (event, cx) => {
-        const down =
-          (event.local_position?.y ?? 0) / zoomOf() + columnScroll.offset().y;
-        const row = rows[rowAt(laid.tops, down)];
+        const row = columnRowAt(event);
         const target = row === undefined ? null : columnTarget(row);
-        if (target === null) return;
+        if (row === undefined || target === null) return;
         cx.stop_propagation();
+        // Lit as the click lights it: the menu is for this one.
+        if (row.kind !== "section") {
+          picked = row.key;
+          cx.notify();
+        }
         menu(shown, target, sessions.get(shown.acting.top) ?? []);
+      })
+      .on_mouse_down("left", (event, cx) => {
+        if (event.click_count !== DOUBLE_CLICK) return;
+        const row = columnRowAt(event);
+        if (row !== undefined && row.kind !== "section") {
+          picked = row.key;
+          cx.notify();
+        }
+        const target = row === undefined ? null : columnTarget(row);
+        if (target !== null)
+          checkOut(
+            shown,
+            checkoutItem(
+              target,
+              clickContext(shown, sessions.get(shown.acting.top) ?? []),
+            ),
+          );
       })
       .child(
         v_virtual_list(
@@ -1105,81 +1241,107 @@ export const gitPanel = (cx) => {
     const rows = own ? graph.rows : [];
     const commits = own ? graph.commits : [];
     const { lanes } = graph;
-    return div()
-      .id("git-graph-box")
-      .flex_1()
-      .min_w(0)
-      .h_full()
-      .relative()
-      .on_mouse_down("right", (event, cx) => {
-        const down =
-          (event.local_position?.y ?? 0) / zoomOf() + graphScroll.offset().y;
-        const commit = commits[Math.floor(down / GRAPH.row)];
-        if (commit === undefined) return;
-        cx.stop_propagation();
-        menu(
-          shown,
-          { kind: TARGET.commit, sha: commit.sha, subject: commit.subject },
-          sessions.get(shown.acting.top) ?? [],
-        );
-      })
-      .child(
-        v_virtual_list(
-          LIST.graph,
-          rows.length,
-          GRAPH.row,
-          (index) => rows[index]?.sha ?? String(index),
-          (range) =>
-            rows.slice(range.start, range.end).map((row, offset) => {
-              const commit = commits[range.start + offset];
-              return div()
-                .w_full()
-                .h(GRAPH.row)
-                .cursor_pointer()
-                .child(
-                  commitLine({
-                    age: commit === undefined ? "" : commitAge(commit.at, now),
-                    author: commit?.author ?? "",
-                    chips: laid.chips.get(row.sha) ?? [],
-                    current: shown.acting.branch,
-                    lanes,
-                    row,
-                    selected: detail?.commit.sha === row.sha,
-                    sessionsAt: (top) => sessions.get(top) ?? [],
-                    subject: commit?.subject ?? "",
-                  }),
-                );
+    /** @param {import("gpui-kit").MouseButtonEvent} event the commit whose row the pointer pressed */
+    const commitAt = (event) =>
+      commits[
+        Math.floor(
+          ((event.local_position?.y ?? 0) / zoomOf() + graphScroll.offset().y) /
+            GRAPH.row,
+        )
+      ];
+    return (
+      div()
+        .id("git-graph-box")
+        .flex_1()
+        .min_w(0)
+        .h_full()
+        .relative()
+        .on_mouse_down("right", (event, cx) => {
+          const commit = commitAt(event);
+          if (commit === undefined) return;
+          cx.stop_propagation();
+          menu(
+            shown,
+            { kind: TARGET.commit, sha: commit.sha, subject: commit.subject },
+            sessions.get(shown.acting.top) ?? [],
+          );
+        })
+        // A double click checks out the branch whose chip it lands on, else the commit.
+        .on_mouse_down("left", (event) => {
+          if (event.click_count !== DOUBLE_CLICK) return;
+          const commit = commitAt(event);
+          if (commit === undefined) return;
+          checkOut(
+            shown,
+            graphCheckoutItem(
+              (event.local_position?.x ?? 0) / zoomOf(),
+              commit.sha,
+              laid.chips.get(commit.sha) ?? [],
+              lanes,
+              (top) => sessions.get(top)?.length ?? 0,
+              clickContext(shown, sessions.get(shown.acting.top) ?? []),
+            ),
+          );
+        })
+        .child(
+          v_virtual_list(
+            LIST.graph,
+            rows.length,
+            GRAPH.row,
+            (index) => rows[index]?.sha ?? String(index),
+            (range) =>
+              rows.slice(range.start, range.end).map((row, offset) => {
+                const commit = commits[range.start + offset];
+                return div()
+                  .w_full()
+                  .h(GRAPH.row)
+                  .cursor_pointer()
+                  .child(
+                    commitLine({
+                      age:
+                        commit === undefined ? "" : commitAge(commit.at, now),
+                      author: commit?.author ?? "",
+                      chips: laid.chips.get(row.sha) ?? [],
+                      current: shown.acting.branch,
+                      lanes,
+                      row,
+                      selected: detail?.commit.sha === row.sha,
+                      sessionsAt: (top) => sessions.get(top) ?? [],
+                      subject: commit?.subject ?? "",
+                    }),
+                  );
+              }),
+          )
+            .track_scroll(graphScroll)
+            .size_full()
+            .on_item_click((key, cx) => {
+              const commit = commits.find(({ sha }) => sha === key);
+              if (commit !== undefined) select(shown, commit, cx);
             }),
         )
-          .track_scroll(graphScroll)
-          .size_full()
-          .on_item_click((key, cx) => {
-            const commit = commits.find(({ sha }) => sha === key);
-            if (commit !== undefined) select(shown, commit, cx);
-          }),
-      )
-      .child(
-        Scrollbar.vertical(LIST.graph)
-          .viewport_from_layout()
-          .absolute()
-          .inset_0(),
-      )
-      .when(rows.length === 0, (el) =>
-        el.child(
-          div()
+        .child(
+          Scrollbar.vertical(LIST.graph)
+            .viewport_from_layout()
             .absolute()
-            .top(12)
-            .left(12)
-            .child(
-              text(
-                own && graph.done ? "No commit yet." : "Reading the graph…",
-                "ui",
-                12,
-                k.muted,
+            .inset_0(),
+        )
+        .when(rows.length === 0, (el) =>
+          el.child(
+            div()
+              .absolute()
+              .top(12)
+              .left(12)
+              .child(
+                text(
+                  own && graph.done ? "No commit yet." : "Reading the graph…",
+                  "ui",
+                  12,
+                  k.muted,
+                ),
               ),
-            ),
-        ),
-      );
+          ),
+        )
+    );
   };
 
   /** The diff of the commit picked, below the graph. */
@@ -1212,8 +1374,20 @@ export const gitPanel = (cx) => {
           ),
       hunk: ({ header }) =>
         div().w_full().h(ROW_HEIGHT.hunk).child(hunkHead(header)),
-      line: ({ line }) =>
-        div().w_full().h(ROW_HEIGHT.line).child(diffLine(line)),
+      line: ({ file, line }) =>
+        div()
+          .w_full()
+          .h(ROW_HEIGHT.line)
+          .child(
+            diffLine({
+              ...line,
+              shift: shownShift(
+                detailShifts.get(file.path) ?? 0,
+                detailReach.get(file.path) ?? 0,
+                detailRoom(),
+              ),
+            }),
+          ),
       outdated: none,
     };
     /**
@@ -1298,6 +1472,15 @@ export const gitPanel = (cx) => {
                     cx.notify();
                   }),
               )
+              // Over the list, so it hears a wheel before the list does, which takes the event once it scrolls at
+              // all: a sideways gesture over a line moves its file's code and stops there; any other goes on.
+              .child(
+                div()
+                  .id("git-detail-side-scroll")
+                  .absolute()
+                  .inset_0()
+                  .on_scroll_wheel((event, cx) => detailScrolled(event, cx)),
+              )
               .child(
                 Scrollbar.vertical(LIST.detail)
                   .viewport_from_layout()
@@ -1316,7 +1499,7 @@ export const gitPanel = (cx) => {
       .size_full()
       .min_h(0)
       .bg(k.bg1)
-      .border(2)
+      .border(PANEL_BORDER)
       .border_color(k.line)
       .on_size_change((size, cx) => {
         // A size comes in window px; the panel is laid out in layout ones.

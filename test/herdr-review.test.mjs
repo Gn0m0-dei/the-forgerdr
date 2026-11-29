@@ -20,11 +20,18 @@ import {
 } from "../herdr/mods/forgerdr/review.js";
 import {
   anchorComments,
+  CODE,
+  codeRoom,
+  codeWindow,
   diffRows,
   feedbackOf,
   isControl,
+  longestLine,
   parseDiff,
   sendableTo,
+  shownShift,
+  sideDelta,
+  sideScroll,
 } from "../herdr/mods/forgerdr/round.js";
 
 /** @param {string} id @param {string} severity @param {object} [more] */
@@ -594,4 +601,55 @@ test("a review's session is done once idle or done, or gone, never while it work
     turnOver({ address: "t7", state: "live", status: "blocked" }),
     false,
   );
+});
+
+test("a file's longest line is counted in characters, over every hunk", () => {
+  const file = parseDiff(
+    [
+      "diff --git a/a.js b/a.js",
+      "--- a/a.js",
+      "+++ b/a.js",
+      "@@ -1,2 +1,2 @@",
+      " short",
+      "-a much longer line than the rest",
+      "@@ -9,1 +9,1 @@",
+      "+mid length",
+      "",
+    ].join("\n"),
+  ).files.at(0);
+  strictEqual(file === undefined ? -1 : longestLine(file), 32);
+});
+
+test("a gesture moves code sideways by its horizontal part when that leads, or by the wheel with Shift", () => {
+  strictEqual(sideDelta({ x: -50, y: 0 }, false), -50);
+  // A trackpad's swipe down always brings a little x: the list scrolls, the code stays.
+  strictEqual(sideDelta({ x: -2, y: -40 }, false), 0);
+  strictEqual(sideDelta({ x: 0, y: -40 }, true), -40);
+  strictEqual(sideDelta({ x: 0, y: -40 }, false), 0);
+});
+
+test("a file's code scrolls with the gesture, never before its start nor past its longest line", () => {
+  // 100 characters in 400 px of room leave 720 - 400 = 320 px to scroll.
+  strictEqual(sideScroll(0, -50, 100, 400), 50);
+  strictEqual(sideScroll(50, 30, 100, 400), 20);
+  strictEqual(sideScroll(300, -500, 100, 400), 320);
+  strictEqual(sideScroll(20, 500, 100, 400), 0);
+  strictEqual(sideScroll(0, -50, 10, 400), 0);
+  // A view that grew, or a diff whose longest line shrank, pulls a scrolled file back when it is drawn.
+  strictEqual(shownShift(320, 100, 600), 120);
+  strictEqual(shownShift(320, 10, 400), 0);
+});
+
+test("the code's room is the line's width less its numbers, its sign and the + where comments are written", () => {
+  strictEqual(codeRoom(500, false), 394);
+  strictEqual(codeRoom(500, true), 376);
+});
+
+test("a line draws only what shows from where it is scrolled, so a minified file's line costs no more than a short one", () => {
+  const long = "x".repeat(200_000);
+  const shown = codeWindow(long, 7.2 * 1000 + 3);
+  strictEqual(shown.text.length, CODE.visible);
+  strictEqual(Math.round(shown.offset * 10) / 10, 3);
+  deepStrictEqual(codeWindow("short", 0), { offset: 0, text: "short" });
+  strictEqual(codeWindow("abcdef", 7.2 * 2).text, "cdef");
 });

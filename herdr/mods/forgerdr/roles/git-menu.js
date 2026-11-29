@@ -1,26 +1,33 @@
 // The Git panel's menu, opened by a right click on a commit, a branch, origin's branch, a stash, the head of the local
 // branches or a file in conflict: only what applies there (git-panel.js menuItems). An operation leaves an order the
-// panel runs, or first the question it asks when there is no undo (roles/git-ask.js); a new branch or tag asks its
-// name there too. The rest happens here: showing the space of the checkout that has a branch open, a new worktree on a
-// branch, a file in conflict opened in the IDE or an editor. ↑ and ↓ move, Enter runs, Esc closes.
+// panel runs, or first the question it asks when there is no undo (roles/git-ask.js); a new branch or tag, a branch's
+// new name and origin's branch it follows ask their name there too. The rest happens here: showing the space of the
+// checkout that has a branch open, a new worktree on a branch, a worktree removed through the forge's own Remove worktree
+// dialog, a file in conflict opened in the IDE or an editor. A double click in the panel's column does what its checkout
+// item does (performGitAction). ↑ and ↓ move, Enter runs, Esc closes.
 // biome-ignore lint/style/useNodejsImportProtocol: the herdr runtime names its module "crypto", not "node:crypto"
 import { randomUUID } from "crypto";
 import { h_flex, v_flex } from "gpui-base";
 import { closeOverlay, notify, openOverlay, props, run, spaces } from "herdr";
 import { branchWorktree } from "../bridges/forge.js";
-import { readSpacesGit } from "../bridges/git.js";
+import { readFolders, readSpacesGit } from "../bridges/git.js";
 import { askRefs, pushOrder, readRefsByRepo } from "../bridges/git-panel.js";
 import { openInEditor, openInIde, readEditors } from "../bridges/ide.js";
+import { baseName } from "../changes.js";
+import { groupForges } from "../forges.js";
 import { ACTION, menuItems } from "../git-panel.js";
 import { text } from "../kit/text.js";
 import { tokens } from "../kit/tokens.js";
 import { MOD } from "../name.js";
 
+import { removeWorktreeOn } from "./forge-menu.js";
 import { openGitAsk } from "./git-ask.js";
+import { openRemoveWorktree } from "./remove-worktree.js";
 
 /** @typedef {import("gpui-kit").AsyncContext} AsyncContext */
 /** @typedef {import("gpui-kit").Context} Context */
 /** @typedef {import("../git-panel.js").ActionKind} ActionKind */
+/** @typedef {import("../git-panel.js").GitAction} GitAction */
 /** @typedef {import("../git-panel.js").GitActionFields} GitActionFields */
 /** @typedef {import("../git-panel.js").GitMenuItem} GitMenuItem */
 /** @typedef {import("../git-panel.js").GitTarget} GitTarget */
@@ -42,7 +49,26 @@ const ROW = 30;
 const PAD = 5;
 // The menu's border, above and below.
 const BORDER = 4;
-const WIDTH = 280;
+// The menu's width: as its longest label needs, within these. An item's padding, on each side.
+// forge: an average glyph's width stands in for measuring the label; measure it once the runtime can.
+const WIDTH = Object.freeze({ glyph: 7.2, item: 10, least: 280, most: 480 });
+// What an item's label says after it while it is at work.
+const BUSY = " · working…";
+
+/** @param {GitMenuItem[]} items */
+const widthOf = (items) =>
+  Math.round(
+    Math.min(
+      WIDTH.most,
+      Math.max(
+        WIDTH.least,
+        (Math.max(...items.map(({ label }) => label.length)) + BUSY.length) *
+          WIDTH.glyph +
+          (WIDTH.item + PAD) * 2 +
+          BORDER,
+      ),
+    ),
+  );
 
 /**
  * Opens the menu where the pointer is, as tall as its items; nothing when none applies.
@@ -63,8 +89,17 @@ export const openGitMenu = (given) => {
     kind: "popup",
     mod: MOD,
     props: { ...given, role: "git-menu" },
-    width: WIDTH,
+    width: widthOf(items),
   });
+};
+
+/**
+ * The space of this machine a checkout is open in, if any.
+ * @param {string} top its folder
+ */
+const spaceOf = (top) => {
+  const git = readSpacesGit();
+  return spaces().find((one) => git[one.id]?.top === top);
 };
 
 /**
@@ -72,8 +107,7 @@ export const openGitMenu = (given) => {
  * @param {string} top its folder
  */
 const showSpaceOf = (top) => {
-  const git = readSpacesGit();
-  const space = spaces().find((one) => git[one.id]?.top === top);
+  const space = spaceOf(top);
   if (space !== undefined) run("space.select", { id: space.id });
   else
     notify({
@@ -98,6 +132,52 @@ const worktreeOn = async (repo, branch) => {
     });
   askRefs();
 };
+
+/**
+ * Opens the forge's own Remove worktree dialog on a worktree, as the sidebar's menu does on its space (asking first
+ * about the files its IDE holds unsaved); on the worktree itself when no space shows it.
+ * @param {string} repo the repository's main checkout, named when no forge is shown
+ * @param {string} top the worktree's folder
+ */
+const removeWorktreeAt = (repo, top) => {
+  const forge =
+    groupForges(spaces(), readSpacesGit(), readFolders()).find(
+      ({ spaces: members }) => members.some(({ active }) => active),
+    )?.main.name ?? baseName(repo);
+  const space = spaceOf(top);
+  if (space !== undefined) removeWorktreeOn(space, forge);
+  else openRemoveWorktree({ dir: top, forge });
+};
+
+/** What an action does, by its kind, in a repository. @type {{ readonly [K in ActionKind]: (action: GitActionFields[K], repo: string) => Promise<void> | void }} */
+const ACT = {
+  [ACTION.command]: ({ ask, command }, repo) => {
+    const order = { ...command, id: randomUUID(), repo };
+    if (ask === null) pushOrder(order);
+    else openGitAsk({ ask, kind: "confirm", order });
+  },
+  [ACTION.editor]: ({ editor, path }) => openInEditor(editor, path),
+  [ACTION.ide]: ({ path, top }) => openInIde(top, path),
+  [ACTION.name]: ({ op, subject, top, value }, repo) => {
+    openGitAsk({ kind: "name", op, repo, subject, top, value });
+  },
+  [ACTION.remove]: ({ top }, repo) => {
+    removeWorktreeAt(repo, top);
+  },
+  [ACTION.show]: ({ top }) => {
+    showSpaceOf(top);
+  },
+  [ACTION.worktree]: ({ branch }, repo) => worktreeOn(repo, branch),
+};
+
+/**
+ * Does what a menu item does: from the menu, and from a double click in the panel's column.
+ * @template {ActionKind} K
+ * @param {{ kind: K } & GitActionFields[K]} action
+ * @param {string} repo its main checkout's folder
+ */
+export const performGitAction = (action, repo) =>
+  ACT[action.kind](action, repo);
 
 /**
  * @param {AsyncContext} cx
@@ -128,37 +208,13 @@ export const gitMenu = (cx) => {
 
   const close = () => closeOverlay(given.overlay ?? "");
 
-  /** What an item does, by its kind. @type {{ readonly [K in ActionKind]: (action: GitActionFields[K]) => Promise<void> | void }} */
-  const ACT = {
-    [ACTION.command]: ({ ask, command }) => {
-      const order = { ...command, id: randomUUID(), repo };
-      if (ask === null) pushOrder(order);
-      else openGitAsk({ ask, kind: "confirm", order });
-    },
-    [ACTION.editor]: ({ editor, path }) => openInEditor(editor, path),
-    [ACTION.ide]: ({ path, top }) => openInIde(top, path),
-    [ACTION.name]: ({ at: sha, op, top }) => {
-      openGitAsk({ at: sha, kind: "name", op, repo, top });
-    },
-    [ACTION.show]: ({ top }) => {
-      showSpaceOf(top);
-    },
-    [ACTION.worktree]: ({ branch }) => worktreeOn(repo, branch),
-  };
-
-  /**
-   * @template {ActionKind} K
-   * @param {{ kind: K } & GitActionFields[K]} action
-   */
-  const perform = (action) => ACT[action.kind](action);
-
   /** @param {number} index @param {Context} cx */
   const choose = (index, cx) => {
     const item = items[index];
     if (item === undefined || busy !== null) return;
     busy = index;
     cx.notify();
-    const done = perform(item.action);
+    const done = performGitAction(item.action, repo);
     cx.spawn(async () => {
       await done;
       close();
@@ -191,7 +247,7 @@ export const gitMenu = (cx) => {
           h_flex()
             .id(`git-menu-${index}`)
             .h(ROW)
-            .px(10)
+            .px(WIDTH.item)
             .items_center()
             .cursor_pointer()
             .when(index === at, (el) => el.bg(k.bg3))
@@ -199,7 +255,7 @@ export const gitMenu = (cx) => {
             .on_click((_event, cx) => choose(index, cx))
             .child(
               text(
-                busy === index ? `${item.label} · working…` : item.label,
+                busy === index ? `${item.label}${BUSY}` : item.label,
                 "ui",
                 13,
                 busy === index ? k.muted : k.fg,

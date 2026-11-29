@@ -42,6 +42,110 @@ export const ROUND_STATUS = Object.freeze({
 
 /** @typedef {{ header: string, lines: DiffLine[] }} Hunk */
 
+// Maple Mono's advance and em, in its own units (its hmtx and head tables): every glyph of the forge's mono font is as
+// wide. Kept in units, so a glyph's width in pixels comes out exact.
+const MONO_UNITS = Object.freeze({ advance: 600, em: 1000 });
+const CODE_TEXT = 12;
+
+/**
+ * How wide a glyph of the mono font is at a size, in layout px.
+ * @param {number} size
+ */
+export const monoAdvance = (size) =>
+  (size * MONO_UNITS.advance) / MONO_UNITS.em;
+
+// A diff line across, in layout pixels (kit/review.js diffLine): the room of each of its numbers, of its sign, and of
+// the + that writes a comment on it; then its code, a glyph's advance each (at 12). A line draws
+// so many characters from where it is scrolled, more than any view shows (8640 px: an ultrawide screen at a small zoom).
+// forge: computed from the font's advance, not measured; a tab, a wide character or an emoji counts as one glyph.
+export const CODE = Object.freeze({
+  glyph: monoAdvance(CODE_TEXT),
+  number: 44,
+  plus: 18,
+  sign: 18,
+  visible: 1200,
+});
+
+/** @typedef {import("gpui-kit").Point} Point */
+
+/**
+ * What a scrolled line draws of its code: the characters from the first that shows, and how far into that one the view
+ * starts, in layout px.
+ * @typedef {{ text: string, offset: number }} CodeWindow
+ */
+
+/**
+ * The longest line of a file's diff, in characters: how far its code reaches across.
+ * @param {DiffFile} file
+ */
+export const longestLine = (file) =>
+  file.hunks.reduce(
+    (most, { lines }) =>
+      lines.reduce((longest, { text }) => Math.max(longest, text.length), most),
+    0,
+  );
+
+/**
+ * The width a diff line's code shows in: the line's, less its numbers, its sign and the + where comments are written.
+ * @param {number} width the line's, in layout px
+ * @param {boolean} plus it takes comments
+ */
+export const codeRoom = (width, plus) =>
+  width - 2 * CODE.number - CODE.sign - (plus ? CODE.plus : 0);
+
+/**
+ * How far a gesture moves code sideways: its horizontal part when that leads (a trackpad's swipe down always brings a
+ * little), else the wheel's with Shift held (a wheel that does not tilt); 0 for a gesture down or up.
+ * @param {Point} delta the gesture's, in layout px
+ * @param {boolean} sideways Shift is held
+ */
+export const sideDelta = (delta, sideways) => {
+  if (Math.abs(delta.x) > Math.abs(delta.y)) return delta.x;
+  return sideways ? delta.y : 0;
+};
+
+/**
+ * The most a file's code scrolls sideways: as far as its longest line reaches past the room it shows in.
+ * @param {number} longest the file's longest line, in characters
+ * @param {number} room
+ */
+const mostShift = (longest, room) => Math.max(0, longest * CODE.glyph - room);
+
+/**
+ * How far a file's code is scrolled after a gesture moves it: the code follows the gesture, never before its start
+ * nor past the end of its longest line.
+ * @param {number} shift how far it was, in layout px
+ * @param {number} moved the gesture's sideDelta
+ * @param {number} longest the file's longest line, in characters
+ * @param {number} room the width its code shows in
+ */
+export const sideScroll = (shift, moved, longest, room) =>
+  Math.min(mostShift(longest, room), Math.max(0, shift - moved));
+
+/**
+ * How far a file's code is drawn scrolled: as it was left, pulled back when the view grew or its longest line shrank.
+ * @param {number} shift as it was left
+ * @param {number} longest the file's longest line, in characters
+ * @param {number} room
+ */
+export const shownShift = (shift, longest, room) =>
+  Math.min(shift, mostShift(longest, room));
+
+/**
+ * What a line draws of its code, scrolled: from the first character that shows, as many as CODE.visible, and how far
+ * into that character the view starts.
+ * @param {string} code
+ * @param {number} shift how far it is scrolled, in layout px
+ * @returns {CodeWindow}
+ */
+export const codeWindow = (code, shift) => {
+  const start = Math.floor(shift / CODE.glyph);
+  return {
+    offset: shift - start * CODE.glyph,
+    text: code.slice(start, start + CODE.visible),
+  };
+};
+
 /**
  * @typedef {object} DiffFile
  * @property {string} path where it is now (where it was, for a deleted file)

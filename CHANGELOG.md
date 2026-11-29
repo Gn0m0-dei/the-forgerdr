@@ -6,6 +6,22 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- The Git panel checks out and deletes any local branch, not only the ones no checkout has open: a branch open in another worktree is checked out or deleted here by removing that worktree first, after asking, and only when it holds no uncommitted work, no unsaved file in its IDE and no golem at work; the main checkout is never removed, so its branch shows its space instead. A click on a branch or a stash in the column, left or right, lights it as a selection, so it shows what was taken; the branch of the checkout acted in shows by its lit icon alone. A double click checks out what it lands on: a branch in the column, local or origin's; in the graph, the branch whose label it lands on, else the commit (nothing on the commit the checkout is already on).
+- More on a branch's right-click menu in the Git panel: rename it, set the branch of origin it follows or stop following one, pull a branch open in no checkout up to origin's when that is a fast-forward (and say so when it is not), and remove the worktree that has it open through the forge's own Remove worktree dialog. On origin's branch, check out the local branch of its name when there is one. On a commit, check it out, leaving the checkout on no branch.
+
+### Changed
+
+- In the Git panel, Switch to is called Check out, as on origin's branches, and checking out a branch or a commit asks first when an AI session is at work in the checkout, as a rebase or a reset does. The right-click menu grows wider for long branch names.
+- When an operation in the Git panel cannot be done, a dialog says what could not be done and why, in git's own words with the files it names listed apart, and offers a terminal when origin asked for credentials, instead of a long message taking over the panel's head.
+
+### Fixed
+
+- The Git panel's dialogs that ask a name (a new branch or tag, a rename, an upstream) take the keyboard in their field as they open, and leave room between the field and the buttons.
+- A diff line longer than the view, in Changes or in a commit's diff in the Git panel, no longer ends in an ellipsis with no way to read the rest: a sideways swipe on a trackpad, or the wheel with Shift held, over a file's lines scrolls that file's code, its line numbers staying in place, and each file keeps its own place.
+- Deleting a branch the base already holds from the Git panel no longer fails when the checkout it runs in is on another branch, as with a pull request merged and deleted on origin: nothing is lost, so it goes.
+
 ## [0.42.0] - 2026-11-29
 
 ### Added

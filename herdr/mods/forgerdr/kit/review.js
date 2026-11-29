@@ -5,6 +5,7 @@
 // out; the roles make them controls and hand them their fields.
 import { h_flex, v_flex } from "gpui-base";
 import { div } from "gpui-kit";
+import { CODE, codeWindow } from "../round.js";
 import { checkBox } from "./forms.js";
 import { ICON, icon } from "./sprites.js";
 import { fill, text, wrapped } from "./text.js";
@@ -738,17 +739,25 @@ const SIGN = { add: "+", ctx: " ", del: "-" };
  * @property {string} text
  * @property {string} [plus] an id for the line, which then shows a + before its numbers under the pointer: a comment
  *   can be written on it. The app follows the pointer only over an element with an id
+ * @property {number} [shift] how far its file's code is scrolled sideways, in layout px (round.js sideScroll)
  */
 
 // The room the + takes before a line's numbers.
-const PLUS_WIDTH = 18;
+const PLUS_WIDTH = CODE.plus;
 
 /**
- * One line of a diff: its old and new numbers, its sign and its code, lit green when added, red when removed.
- * forge: long lines are cut at the view's edge; a sideways scroll if they ever matter.
+ * One line of a diff: its old and new numbers, its sign and its code, lit green when added, red when removed. A long
+ * line runs past the view's edge, and its file's code scrolls sideways under the numbers, which stay.
  * @param {DiffLineProps} props
  */
-export const diffLine = ({ kind, old, new: now, text: code, plus }) => {
+export const diffLine = ({
+  kind,
+  old,
+  new: now,
+  text: code,
+  plus,
+  shift = 0,
+}) => {
   const k = tokens();
   const tint = {
     add: withAlpha(k.ok, 0.16),
@@ -758,11 +767,13 @@ export const diffLine = ({ kind, old, new: now, text: code, plus }) => {
   const number = (/** @type {number | null} */ value) =>
     div()
       .flex_none()
-      .w(44)
+      .w(CODE.number)
       .pr(8)
       .flex()
       .justify_end()
       .child(text(value === null ? "" : String(value), "mono", 12, k.muted));
+  // Only what shows from where its file is scrolled: a minified file's line costs what a short one does.
+  const shown = codeWindow(code, shift);
   const line = h_flex()
     .size_full()
     .items_center()
@@ -772,7 +783,7 @@ export const diffLine = ({ kind, old, new: now, text: code, plus }) => {
     .child(
       div()
         .flex_none()
-        .w(18)
+        .w(CODE.sign)
         .child(
           text(
             SIGN[kind],
@@ -782,7 +793,13 @@ export const diffLine = ({ kind, old, new: now, text: code, plus }) => {
           ),
         ),
     )
-    .child(fill(code, "mono", 12, k.fg));
+    .child(
+      div()
+        .flex_1()
+        .min_w(0)
+        .overflow_hidden()
+        .child(text(shown.text, "mono", 12, k.fg).ml(-shown.offset)),
+    );
   if (plus === undefined) return line;
   // A hover styles the element it is on and nothing inside it, a text's colour included. So the + is drawn in a sheet
   // over the whole line, see-through until the pointer is over it: the sheet's own opacity is what the hover changes,

@@ -14,6 +14,9 @@ git config --global user.email tester@example.com
 git config --global init.defaultBranch main
 git config --global protocol.file.allow always
 git config --global advice.detachedHead false
+# A worktree removed by the panel goes through bin/forge-worktree-remove.sh: no herdr app here, and its state in the
+# sandbox.
+export FORGE_HERDR_APP=false XDG_STATE_HOME="$sandbox/state"
 
 failures=0
 expect() {
@@ -23,6 +26,7 @@ status_of() { local status=0; "$@" >/dev/null 2>&1 || status=$?; echo "$status";
 git_() { bash "$script" "$@"; }
 op() { bash "$script" run "$@" >/dev/null 2>&1; }
 quiet() { "$@" >/dev/null 2>&1; }
+exists() { if [ -e "$1" ]; then echo yes; else echo no; fi; }
 commit() { printf '%s\n' "$1" >> "${2:-notes.txt}"; git add -A; git commit -qm "$1"; }
 
 origin="$sandbox/origin.git"
@@ -73,6 +77,8 @@ expect "a branch with no upstream has none" null "$(jq -r '.local[]|select(.name
 expect "a branch merged into the base and open nowhere is merged" true "$(jq -r '.local[]|select(.name=="shipped").merged' <<<"$refs")"
 expect "the base itself is not" false "$(jq -r '.local[]|select(.name=="main").merged' <<<"$refs")"
 expect "nor a branch open in a worktree" false "$(jq -r '.local[]|select(.name=="topic").merged' <<<"$refs")"
+expect "though the base holds it, open or not" "true true" "$(jq -r '[.local[]|select(.name=="topic" or .name=="shipped").held]|join(" ")' <<<"$refs")"
+expect "the base does not hold itself" false "$(jq -r '.local[]|select(.name=="main").held' <<<"$refs")"
 expect "origin's branches, without its HEAD" "origin/feature/login origin/main" "$(jq -r '.remote|map(.name)|join(" ")' <<<"$refs")"
 expect "a repository with origin says so" true "$(jq -r '.origin' <<<"$refs")"
 expect "each checkout's branch" "main topic" "$(jq -r '[.head[]|.branch]|join(" ")' <<<"$refs")"
@@ -148,6 +154,31 @@ op "$ops" track refs/remotes/origin/feature/login
 expect "track makes the local branch that follows origin's" "feature/login origin/feature/login" \
   "$(git branch --show-current) $(git rev-parse --abbrev-ref '@{upstream}')"
 git switch -q main
+op "$ops" detach "$first_sha"
+expect "detach leaves the checkout on no branch, at the commit" " $first_sha" "$(git branch --show-current) $(git rev-parse HEAD)"
+git switch -q main
+op "$ops" rename feature/login feature/sign-in
+expect "rename renames a branch, keeping what it follows" "feature/sign-in origin/feature/login" \
+  "$(git branch --list 'feature/*' --format='%(refname:short) %(upstream:short)')"
+op "$ops" rename feature/sign-in feature/login
+git branch -q --no-track loose "$first_sha"
+op "$ops" upstream loose main
+expect "upstream sets origin's branch that a branch follows" origin/main "$(git rev-parse --abbrev-ref 'loose@{upstream}')"
+expect "only one origin has" 1 "$(status_of git_ run "$ops" upstream loose nope)"
+op "$ops" unset-upstream loose
+expect "unset-upstream leaves it following none" "" "$(git for-each-ref --format='%(upstream)' refs/heads/loose)"
+op "$ops" upstream loose main
+op "$ops" fast-forward loose
+expect "fast-forward brings a branch open nowhere to origin's" "$(git --git-dir="$origin" rev-parse main)" "$(git rev-parse loose)"
+git switch -q -c apart "$first_sha" && commit apart apart.txt && git switch -q main
+apart_sha="$(git rev-parse apart)"
+op "$ops" upstream apart main
+expect "a branch that went its own way is not fast-forwarded" 1 "$(status_of git_ run "$ops" fast-forward apart)"
+expect "saying so" 1 "$(git_ run "$ops" fast-forward apart 2>&1 | grep -c 'not a fast-forward')"
+expect "and it stays where it was" "$apart_sha" "$(git rev-parse apart)"
+expect "a branch open in a checkout is pulled there, not fast-forwarded" 1 "$(status_of git_ run "$ops" fast-forward main)"
+expect "nor one that follows nothing on origin" 1 "$(status_of git_ run "$ops" fast-forward fix/x)"
+git branch -q -D loose apart
 
 git switch -q -c wip
 commit wip wip.txt
@@ -179,6 +210,46 @@ git branch -q side
 git worktree add -q "$sandbox/ops-side" side
 expect "delete refuses a branch open in another checkout" 1 "$(status_of git_ run "$ops" delete side)"
 expect "saying why, as git does" 1 "$(git_ run "$ops" delete side 2>&1 | grep -c "used by worktree\|checked out")"
+echo dirty > "$sandbox/ops-side/dirty.txt"
+expect "switch refuses to take a branch from a worktree with uncommitted work" 1 \
+  "$(status_of git_ run "$ops" switch side "$sandbox/ops-side")"
+expect "which keeps the worktree, and the checkout where it was" "yes main" "$(exists "$sandbox/ops-side") $(git branch --show-current)"
+rm "$sandbox/ops-side/dirty.txt"
+expect "nor takes a branch from the main checkout" 1 \
+  "$(git_ run "$sandbox/ops-side" switch main "$ops" 2>&1 | grep -c 'is the main checkout')"
+expect "nor removes the worktree it acts in" 1 \
+  "$(git_ run "$sandbox/ops-side" switch side "$sandbox/ops-side" 2>&1 | grep -c 'acts in')"
+git branch -q not-side
+expect "nor from a worktree that has another branch open" 1 "$(status_of git_ run "$ops" switch not-side "$sandbox/ops-side")"
+expect "nor from a folder that is no checkout of it" 1 "$(status_of git_ run "$ops" switch side "$sandbox")"
+git branch -q -D not-side
+(cd "$sandbox/ops-side" && commit "side moves notes")
+echo mine >> notes.txt
+expect "nor goes on when local changes here would be overwritten, before its worktree goes" 1 \
+  "$(status_of git_ run "$ops" switch side "$sandbox/ops-side")"
+expect "so the worktree stays, and the changes" "yes 1" \
+  "$(exists "$sandbox/ops-side") $(git status --porcelain notes.txt | wc -l | tr -d ' ')"
+git checkout -q -- notes.txt
+git rev-parse HEAD > .git/MERGE_HEAD
+expect "nor while the checkout acted in is in the middle of a merge" 1 "$(status_of git_ run "$ops" switch side "$sandbox/ops-side")"
+expect "which keeps the worktree too" yes "$(exists "$sandbox/ops-side")"
+rm .git/MERGE_HEAD
+op "$ops" switch side "$sandbox/ops-side"
+expect "switch takes a branch from its worktree, which goes first" "no side" "$(exists "$sandbox/ops-side") $(git branch --show-current)"
+git switch -q main
+git worktree add -q "$sandbox/ops-side" side
+(cd "$sandbox/ops-side" && commit "side only" side.txt)
+expect "delete refuses a branch git would not delete, before its worktree goes" 1 \
+  "$(status_of git_ run "$ops" delete side "$sandbox/ops-side")"
+expect "which stays" yes "$(exists "$sandbox/ops-side")"
+op "$ops" delete-force side "$sandbox/ops-side"
+expect "delete-force removes its worktree first, then the branch" "no 1" \
+  "$(exists "$sandbox/ops-side") $(status_of git rev-parse --verify -q refs/heads/side)"
+git branch -q merged-side
+git worktree add -q "$sandbox/ops-side" merged-side
+op "$ops" delete merged-side "$sandbox/ops-side"
+expect "and delete one git would delete" "no 1" \
+  "$(exists "$sandbox/ops-side") $(status_of git rev-parse --verify -q refs/heads/merged-side)"
 git switch -q -c unmerged && commit unmerged unmerged.txt && git switch -q main
 expect "delete refuses a branch with commits merged nowhere" 1 "$(status_of git_ run "$ops" delete unmerged)"
 op "$ops" delete-force unmerged
@@ -189,6 +260,15 @@ git switch -q -c elsewhere "$first_sha"
 op "$ops" clean gone-1 gone-2
 expect "clean deletes the branches named, merged into the base, and only them" "stays" \
   "$(git branch --format='%(refname:short)' --list 'gone-*' 'stays' | tr '\n' ' ' | sed 's/ $//')"
+# A pull request merged on origin and deleted there: no upstream, the base holds it, HEAD does not.
+git branch -q --no-track landed origin/main~1
+quiet git_ run "$ops" delete landed || true
+expect "delete deletes a branch the base holds, whatever the checkout is on" 1 "$(status_of git rev-parse --verify -q refs/heads/landed)"
+git branch -q --no-track landed-too origin/main~1
+git worktree add -q "$sandbox/ops-landed" landed-too
+quiet git_ run "$ops" delete landed-too "$sandbox/ops-landed" || true
+expect "and with the worktree that has it open" "no 1" \
+  "$(exists "$sandbox/ops-landed") $(status_of git rev-parse --verify -q refs/heads/landed-too)"
 git switch -q main
 git switch -q -c not-merged && commit not-merged not-merged.txt && git switch -q main
 git branch -q gone-3
