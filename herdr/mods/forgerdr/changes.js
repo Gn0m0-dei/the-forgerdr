@@ -220,6 +220,22 @@ export const checkoutsOf = (tree) =>
     ]),
   );
 
+// A path git keeps for itself: what a fetch, a gc or another panel writes there changes no file of the checkout. What a
+// checkout stands on does: its index and its HEAD (a worktree's are in its repository's .git/worktrees/<name>), and its
+// branches, which a commit or a reset moves.
+const GIT_INSIDE = /\/\.git\/./;
+const GIT_STANDS_ON =
+  /\/\.git\/((worktrees\/[^/]+\/)?(index|HEAD)$|refs\/heads\/)/;
+
+/**
+ * Whether a batch of changes the app's watch reported is all git's own bookkeeping, what the checkouts stand on aside:
+ * nothing to read again for. An empty batch, or one naming the folder itself, means everything may have changed.
+ * @param {string[]} paths
+ */
+export const gitOnly = (paths) =>
+  paths.length > 0 &&
+  paths.every((path) => GIT_INSIDE.test(path) && !GIT_STANDS_ON.test(path));
+
 /**
  * The deepest of some checkouts that holds a folder, itself included; none when none does.
  * @param {string[]} tops the checkouts, by folder

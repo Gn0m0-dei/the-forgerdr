@@ -234,8 +234,8 @@ expect "copy env count" "2" "$(forge_copy_env "$sandbox/workspace/front" "$sandb
 expect "copy env placed" "yes" "$([ -f "$sandbox/target/apps/a/env/.env.local" ] && echo yes)"
 
 git -C "$sandbox/workspace/front" update-ref "refs/remotes/origin/feature/#42-render" HEAD
-expect "start ref from the remote branch" "origin/feature/#42-render" "$(forge_start_ref "$sandbox/workspace/front" "feature/#42-render" develop)"
-expect "start ref from the base" "origin/develop" "$(forge_start_ref "$sandbox/workspace/front" "feature/new" develop)"
+expect "start ref from the remote branch, named in full" "refs/remotes/origin/feature/#42-render" "$(forge_start_ref "$sandbox/workspace/front" "feature/#42-render" develop)"
+expect "start ref from the base, named in full" "refs/remotes/origin/develop" "$(forge_start_ref "$sandbox/workspace/front" "feature/new" develop)"
 expect "branch for id on origin" "feature/#42-render" "$(forge_branch_for_id "$sandbox/workspace/front" 42)"
 git -C "$sandbox/workspace/front" branch "fix/AB42-render-again"
 expect "branch for id local first" "fix/AB42-render-again" "$(forge_branch_for_id "$sandbox/workspace/front" 42)"
@@ -285,6 +285,27 @@ expect "the rest is copied and counted" "1 yes" "$copied $([ -f "$sandbox/linked
 expect "and what was skipped is named" 2 "$(grep -c 'symlink' "$sandbox/skipped")"
 expect "env files unquoted" yes "$(forge_env_files "$sandbox/workspace/front" | grep -qxF '.env.clé' && echo yes)"
 expect "claude base ref falls back to HEAD without origin" "$(git -C "$sandbox/workspace/front" rev-parse HEAD)" "$(HOME="$sandbox" forge_claude_base_ref "$sandbox/workspace/front" "$sandbox/workspace/front")"
+git -C "$sandbox/workspace/front" update-ref refs/remotes/origin/main HEAD
+expect "claude base ref is origin's base, named in full" refs/remotes/origin/main "$(HOME="$sandbox" forge_claude_base_ref "$sandbox/workspace/front" "$sandbox/workspace/front")"
+# Origin's HEAD read whole: a tag origin/<x> makes its short form remotes/origin/<x>, which a branch of that name on
+# origin would then answer for.
+front="$sandbox/workspace/front"
+git -C "$front" symbolic-ref refs/remotes/origin/HEAD refs/remotes/origin/main
+git -C "$front" tag origin/main HEAD
+git -C "$front" update-ref refs/remotes/origin/remotes/origin/main HEAD
+expect "base branch is origin's HEAD, whatever tags origin has" main "$(forge_base_branch "$front")"
+expect "and the claude base ref with it" refs/remotes/origin/main "$(HOME="$sandbox" forge_claude_base_ref "$front" "$front")"
+git -C "$front" update-ref -d refs/remotes/origin/main
+git -C "$front" update-ref refs/remotes/origin/trunk HEAD
+git -C "$front" symbolic-ref refs/remotes/origin/HEAD refs/remotes/origin/trunk
+git -C "$front" tag origin/trunk HEAD
+git -C "$front" update-ref refs/remotes/origin/remotes/origin/trunk HEAD
+expect "production branch with no main nor master is origin's HEAD, whatever tags origin has" trunk "$(forge_production_branch "$front")"
+git -C "$front" symbolic-ref -d refs/remotes/origin/HEAD
+git -C "$front" update-ref -d refs/remotes/origin/trunk
+git -C "$front" update-ref -d refs/remotes/origin/remotes/origin/main
+git -C "$front" update-ref -d refs/remotes/origin/remotes/origin/trunk
+git -C "$front" tag -d origin/main origin/trunk >/dev/null
 
 printf -- '---\nname: probe\ntools: Read, Grep\nmodel: "haiku"\n---\n\nBody line one.\n---\nAfter a rule.\n' > "$sandbox/agent.md"
 expect "frontmatter field" "Read, Grep" "$(forge_frontmatter_field "$sandbox/agent.md" tools)"

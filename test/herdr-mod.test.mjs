@@ -751,13 +751,20 @@ test("a tab holding a special session's view alone looks like the view: its icon
   });
 });
 
-test("a side panel takes the panes' place as the human last said for it, the IDE from the start and Changes not; no other ever", () => {
+test("a side panel takes the panes' place as the human last said for it, the IDE and Git from the start and Changes not; no other ever", () => {
   ok(Object.isFrozen(SIDE_PANEL));
   ok(Object.isFrozen(PANEL_MAXIMIZED));
-  deepStrictEqual(SIDE_PANEL, { changes: "changes", ide: "files" });
+  deepStrictEqual(SIDE_PANEL, { changes: "changes", git: "git", ide: "files" });
   const nothing = () => undefined;
   strictEqual(wantsMaximized(SIDE_PANEL.ide, nothing), true);
+  strictEqual(wantsMaximized(SIDE_PANEL.git, nothing), true);
   strictEqual(wantsMaximized(SIDE_PANEL.changes, nothing), false);
+  strictEqual(
+    wantsMaximized(SIDE_PANEL.git, (key) =>
+      key === "forgerdr.git.maximized" ? false : undefined,
+    ),
+    false,
+  );
   /** @param {Record<string, unknown>} kept */
   const from = (kept) => (key) => kept[key];
   const said = from({
@@ -1083,6 +1090,31 @@ test("the folded lanes' top line sits on the sidebar footer's: the footer is as 
     blockById(layout, "sidebar-footer")?.size?.px,
     lanesHeight(0, false) + blockById(layout, "status")?.size?.px,
   );
+});
+
+test("the Git panel is a block of the side panel's stack, after Changes", () => {
+  const layout = JSON.parse(
+    readFileSync(
+      new URL("../herdr/layouts/forgerdr.json", import.meta.url),
+      "utf8",
+    ),
+  );
+  const nodeById = (node, id) => {
+    if (Array.isArray(node))
+      return node.map((each) => nodeById(each, id)).find(Boolean);
+    if (node === null || typeof node !== "object") return undefined;
+    return node.id === id ? node : nodeById(Object.values(node), id);
+  };
+  const body = nodeById(layout, "panel-body");
+  deepStrictEqual(
+    body.children.map((child) => child.id),
+    ["files", "changes", SIDE_PANEL.git],
+  );
+  deepStrictEqual(nodeById(layout, SIDE_PANEL.git), {
+    content: { mod: "forgerdr", props: { role: "git-panel" } },
+    id: "git",
+    type: "block",
+  });
 });
 
 test("a lane's time is its current task's, from the hook's labels, and stops when the task does", () => {

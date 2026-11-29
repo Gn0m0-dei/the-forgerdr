@@ -37,10 +37,11 @@ import {
   withRun,
 } from "../ide.js";
 import { MOD, ROOT } from "../name.js";
+import { SIDE_PANEL } from "../sessions.js";
 import { readChanges } from "./changes.js";
 import { followFolder } from "./follow.js";
 import { readFolders, readSpacesGit } from "./git.js";
-import { nodeIn } from "./layout.js";
+import { nodeIn, showPanel } from "./layout.js";
 import { readTerminals } from "./terminals.js";
 
 /** @typedef {import("gpui-kit").AsyncContext} AsyncContext */
@@ -168,6 +169,35 @@ export const orderSave = async (checkout) => {
   const order = (await ide(["order", checkout, "save"])).trim();
   if (order === "") throw new Error("forge-ide.sh order answered no id");
   return order;
+};
+
+/**
+ * Orders a checkout's ttt to show a file; one not running yet shows it once it starts.
+ * @param {string} checkout
+ * @param {string} path absolute
+ */
+const orderOpen = (checkout, path) => ide(["order", checkout, "open", path]);
+
+/**
+ * Shows a file in the IDE: the panel switches to it on that checkout, picked for the shown space, and its ttt opens the
+ * file, as the Git panel does for a file in conflict. Says so when it cannot.
+ * @param {string} checkout
+ * @param {string} path absolute
+ */
+export const openInIde = async (checkout, path) => {
+  const shown = spaces().find((space) => space.active);
+  if (shown !== undefined) keepPick(shown.id, checkout);
+  showPanel(SIDE_PANEL.ide);
+  try {
+    await orderOpen(checkout, path);
+  } catch (error) {
+    console.error(`forgerdr: ${path} could not be opened in the IDE`, error);
+    notify({
+      body: Error.isError(error) ? error.message : String(error),
+      level: "error",
+      title: `The IDE could not open ${path}`,
+    });
+  }
 };
 
 /**

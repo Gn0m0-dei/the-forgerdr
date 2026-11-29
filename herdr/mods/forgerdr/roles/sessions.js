@@ -1,7 +1,7 @@
 // The shown forge's session bar (design 04): a tab per session of the open space, with the icon of what runs in it (a
 // golem for an agent, a terminal for a shell, a server for anything else, the view's own for a special session's view)
 // in the colour of what its golem does; then the tab that opens a session, the switches of the side panels (IDE,
-// Changes) and the controls that split and zoom the focused pane. A tab does what the app's own tab bar does: a click
+// Changes, Git) and the controls that split and zoom the focused pane. A tab does what the app's own tab bar does: a click
 // shows it, a double click renames it, a right click opens the app's tab menu, its ✕ closes it and dragging it onto
 // another reorders the tabs. When the tabs do not fit, the strip scrolls under the trackpad and arrows on its sides bring
 // in the next hidden tab, as the forge tabs' do; only a click changes the tab shown. Each space keeps its own side panel,
@@ -25,6 +25,7 @@ import {
   readComments,
 } from "../bridges/changes.js";
 import { readFolders, readSpacesGit } from "../bridges/git.js";
+import { followRepos, readRefsAsk } from "../bridges/git-panel.js";
 import { lanesOpen } from "../bridges/lanes.js";
 import {
   enabledPanels,
@@ -37,6 +38,7 @@ import {
 import { readAgents, readTerminals } from "../bridges/terminals.js";
 import { commentsIn, shownForge, summaryOf } from "../changes.js";
 import { lanesSpacesOf } from "../forges.js";
+import { aheadBehind } from "../git-panel.js";
 import { IDE_LABEL } from "../ide.js";
 import { control } from "../kit/control.js";
 import { ICON, icon, iconButton } from "../kit/sprites.js";
@@ -77,6 +79,7 @@ const PROGRAM_ICON = {
 const PANELS = Object.freeze([
   { id: SIDE_PANEL.ide, label: IDE_LABEL.panel },
   { id: SIDE_PANEL.changes, label: "Changes" },
+  { id: SIDE_PANEL.git, label: "Git" },
 ]);
 
 // The layout's nodes this bar works: the side panel and its stack, the stack that shows the panes or the empty state,
@@ -236,6 +239,23 @@ export const sessions = (cx) => {
     following?.wake();
   };
 
+  // The shown forge's refs, read here for the same reason: the Git panel draws what this publishes (bridges/git-panel.js),
+  // and this copy fetches origin in the background.
+  const repos = checking()
+    ? null
+    : followRepos(cx, () => forgeNow()?.repos ?? []);
+  let refsFollowed = "";
+  let refsAsked = readRefsAsk();
+  const syncRefs = () => {
+    const forge = forgeNow();
+    const now = forge === null ? "" : forge.repos.join("\n");
+    const ask = readRefsAsk();
+    if (now === refsFollowed && ask === refsAsked) return;
+    refsFollowed = now;
+    refsAsked = ask;
+    repos?.wake();
+  };
+
   const timer = checking()
     ? null
     : cx.timer.every(SYNC_EVERY, () => {
@@ -243,6 +263,7 @@ export const sessions = (cx) => {
         syncEmpty();
         syncLanes();
         syncChanges();
+        syncRefs();
       });
 
   /**
@@ -399,9 +420,16 @@ export const sessions = (cx) => {
       read !== null && read.forge === forge?.key ? read.tree : [],
       forge === null ? [] : commentsIn(readComments(), forge.key),
     );
+    const place =
+      space === undefined ? null : (readSpacesGit()[space.id] ?? null);
     /** @type {Record<string, import("../kit/tabs.js").PanelMark | undefined>} what each switch tells, by panel id */
     const marks = {
       changes: { count: summary.files, waiting: summary.comments > 0 },
+      git: {
+        count: 0,
+        label: place === null ? "" : aheadBehind(place),
+        waiting: false,
+      },
     };
     /**
      * @param {string} id
@@ -508,6 +536,7 @@ export const sessions = (cx) => {
     close: () => {
       timer?.cancel();
       following?.task.cancel();
+      repos?.close();
       strip.release();
     },
     render,

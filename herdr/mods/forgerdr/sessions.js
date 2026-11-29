@@ -140,14 +140,20 @@ export const folderLabel = (cwd, home) => {
 };
 
 // The side panels the bar switches, by their block's id in the layout: the IDE keeps the id of the app's Files panel it
-// stands in for, which the app's welcome and settings keep the panels on show by (shared "workspace.panels").
-export const SIDE_PANEL = Object.freeze({ changes: "changes", ide: "files" });
+// stands in for, which the app's welcome and settings keep the panels on show by (shared "workspace.panels"); Git is
+// forgerdr's alone, which the app does not know, so it always shows.
+export const SIDE_PANEL = Object.freeze({
+  changes: "changes",
+  git: "git",
+  ide: "files",
+});
 
 /** @typedef {typeof SIDE_PANEL[keyof typeof SIDE_PANEL]} SidePanel */
 
 /**
  * Whether a side panel takes the panes' place when it shows: the shared key that keeps what the human last said, each
- * panel its own, and what holds until they say. ttt does not read at the panel's width, so the IDE does from the start.
+ * panel its own, and what holds until they say. ttt does not read at the panel's width, so the IDE does from the start;
+ * nor does a graph beside its branches, so Git does too.
  * @typedef {object} PanelMaximized
  * @property {string} key
  * @property {boolean} fallback
@@ -160,6 +166,7 @@ export const PANEL_MAXIMIZED = Object.freeze({
     key: "forgerdr.changes.maximized",
   }),
   files: Object.freeze({ fallback: true, key: "forgerdr.ide.maximized" }),
+  git: Object.freeze({ fallback: true, key: "forgerdr.git.maximized" }),
 });
 
 /** @param {string} panel @returns {panel is SidePanel} */

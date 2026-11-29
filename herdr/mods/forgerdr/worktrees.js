@@ -60,7 +60,8 @@ export const WORKTREE_KINDS = Object.freeze([
  * @property {boolean} dev whether its dev server starts
  */
 
-const AT_WORK = new Set(["working", "blocked"]);
+// The statuses of an agent at work: busy, or waiting on the human in the middle of it.
+export const AT_WORK = new Set(["working", "blocked"]);
 
 // An id as a human types it: 12, #12, AB#12, AB12, or EXT-12 for an item of an external backlog.
 const BARE_ID = /^(?:(?:AB)?#?|EXT-)\d+$/i;

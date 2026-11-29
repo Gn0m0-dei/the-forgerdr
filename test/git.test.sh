@@ -1,0 +1,335 @@
+#!/usr/bin/env bash
+# Smallest check that fails if the Git panel's git breaks: bin/forge-git.sh reads a repository's refs, its graph and a
+# commit's diff without touching the index, and runs the closed list of operations the panel offers, each in the folder
+# of its checkout.
+# Run: bash test/git.test.sh
+set -euo pipefail
+root="$(cd "$(dirname "$0")/.." && pwd)"
+script="$root/bin/forge-git.sh"
+sandbox="$(cd "$(mktemp -d)" && pwd -P)"
+trap 'rm -rf "$sandbox"' EXIT
+export GIT_CONFIG_GLOBAL="$sandbox/gitconfig"
+git config --global user.name tester
+git config --global user.email tester@example.com
+git config --global init.defaultBranch main
+git config --global protocol.file.allow always
+git config --global advice.detachedHead false
+
+failures=0
+expect() {
+  if [ "$2" = "$3" ]; then printf 'ok   %s\n' "$1"; else printf 'FAIL %s\n  expected: %s\n  actual:   %s\n' "$1" "$2" "$3"; failures=$((failures + 1)); fi
+}
+status_of() { local status=0; "$@" >/dev/null 2>&1 || status=$?; echo "$status"; }
+git_() { bash "$script" "$@"; }
+op() { bash "$script" run "$@" >/dev/null 2>&1; }
+quiet() { "$@" >/dev/null 2>&1; }
+commit() { printf '%s\n' "$1" >> "${2:-notes.txt}"; git add -A; git commit -qm "$1"; }
+
+origin="$sandbox/origin.git"
+git init -q --bare "$origin"
+repo="$sandbox/api"
+git clone -q "$origin" "$repo" 2>/dev/null
+cd "$repo"
+commit first
+first_sha="$(git rev-parse HEAD)"
+git push -q origin main
+git switch -q -c feature/login
+commit login login.txt
+git push -q -u origin feature/login
+git switch -q main
+git merge -q --no-ff -m "merge login" feature/login
+merge_sha="$(git rev-parse HEAD)"
+git switch -q -c shipped
+commit shipped shipped.txt
+git switch -q main
+git merge -q --ff-only shipped
+git push -q origin main
+git branch -q --set-upstream-to=origin/main main
+# Someone else pushes two commits; main here makes one of its own.
+other="$sandbox/other"
+git clone -q "$origin" "$other" 2>/dev/null
+(cd "$other" && commit theirs-1 theirs.txt && commit theirs-2 theirs.txt && git push -q origin main)
+git fetch -q origin
+commit "$(printf 'odd\037subject')"
+git branch -q topic "$first_sha"
+topic="$sandbox/api-topic"
+git worktree add -q "$topic" topic
+printf 'stashed\n' >> notes.txt
+git stash -q
+stash_sha="$(git rev-parse refs/stash)"
+lone="$sandbox/lone"
+git init -q "$lone"
+(cd "$lone" && commit only)
+cp .git/index "$sandbox/index.before"
+
+refs="$(git_ refs "$repo")"
+expect "refs names the base" main "$(jq -r '.base' <<<"$refs")"
+expect "and the local branches, sorted" "feature/login main shipped topic" "$(jq -r '.local|map(.name)|join(" ")' <<<"$refs")"
+expect "a branch open in a worktree says where" "$topic" "$(jq -r '.local[]|select(.name=="topic").worktree' <<<"$refs")"
+expect "a branch open nowhere has no worktree" null "$(jq -r '.local[]|select(.name=="shipped").worktree' <<<"$refs")"
+expect "ahead and behind its upstream" "1 2" "$(jq -r '.local[]|select(.name=="main")|"\(.ahead) \(.behind)"' <<<"$refs")"
+expect "its upstream named" origin/main "$(jq -r '.local[]|select(.name=="main").upstream' <<<"$refs")"
+expect "a branch with no upstream has none" null "$(jq -r '.local[]|select(.name=="topic").upstream' <<<"$refs")"
+expect "a branch merged into the base and open nowhere is merged" true "$(jq -r '.local[]|select(.name=="shipped").merged' <<<"$refs")"
+expect "the base itself is not" false "$(jq -r '.local[]|select(.name=="main").merged' <<<"$refs")"
+expect "nor a branch open in a worktree" false "$(jq -r '.local[]|select(.name=="topic").merged' <<<"$refs")"
+expect "origin's branches, without its HEAD" "origin/feature/login origin/main" "$(jq -r '.remote|map(.name)|join(" ")' <<<"$refs")"
+expect "a repository with origin says so" true "$(jq -r '.origin' <<<"$refs")"
+expect "each checkout's branch" "main topic" "$(jq -r '[.head[]|.branch]|join(" ")' <<<"$refs")"
+expect "and what it does: nothing" null "$(jq -r --arg top "$repo" '.head[$top].op' <<<"$refs")"
+git worktree add -q --detach "$sandbox/api-detached" "$first_sha"
+expect "a detached checkout has no branch, and its commit" "null $first_sha" \
+  "$(git_ refs "$repo" | jq -r --arg top "$sandbox/api-detached" '.head[$top] | "\(.branch) \(.sha)"')"
+rm -rf "$sandbox/api-detached"
+git worktree prune
+expect "stashes are listed" "1 stash@{0}" "$(jq -r '"\(.stashes|length) \(.stashes[0].ref)"' <<<"$refs")"
+git tag v1 "$first_sha"
+expect "tags are listed with their commit" "v1 $first_sha" "$(git_ refs "$repo" | jq -r '.tags[0]|"\(.name) \(.sha)"')"
+expect "a repository with no origin says so" false "$(git_ refs "$lone" | jq -r '.origin')"
+expect "and its base is main" main "$(git_ refs "$lone" | jq -r '.base')"
+
+graph="$(git_ graph "$repo" 0 500)"
+expect "the graph is topo-ordered, newest first" "$(git rev-parse HEAD)" "$(jq -r '.[0].sha' <<<"$graph")"
+expect "a merge lists both parents" 2 "$(jq -r --arg sha "$merge_sha" '.[]|select(.sha==$sha).parents|length' <<<"$graph")"
+expect "a root lists none" 0 "$(jq -r --arg sha "$first_sha" '.[]|select(.sha==$sha).parents|length' <<<"$graph")"
+expect "author and time come along" "tester true" "$(jq -r '.[0]|"\(.author) \(.at > 0)"' <<<"$graph")"
+expect "a subject with a unit separator stays whole" "$(printf 'odd\037subject')" "$(jq -r '.[0].subject' <<<"$graph")"
+expect "stashes are not drawn" 0 "$(jq --arg sha "$stash_sha" 'map(select(.sha==$sha))|length' <<<"$graph")"
+expect "every branch is drawn, origin's too" 7 "$(jq 'length' <<<"$graph")"
+expect "a batch skips and stops" "2 $(jq -r '.[2].sha' <<<"$graph")" "$(git_ graph "$repo" 2 2 | jq -r '"\(length) \(.[0].sha)"')"
+expect "past the end, nothing" 0 "$(git_ graph "$repo" 500 10 | jq 'length')"
+# A review round's snapshot (refs/forgerdr/rounds), GitHub's pull refs and the like are no branch: not drawn. A
+# detached checkout's own commits are.
+snapshot="$(git commit-tree -p HEAD -m "forgerdr snapshot" "$(git rev-parse 'HEAD^{tree}')")"
+git update-ref refs/forgerdr/rounds/r1 "$snapshot"
+git worktree add -q --detach "$sandbox/api-loose" HEAD
+(cd "$sandbox/api-loose" && git commit -q --allow-empty -m "loose work")
+loose="$(git -C "$sandbox/api-loose" rev-parse HEAD)"
+graph="$(git_ graph "$repo" 0 500)"
+expect "refs that are no branch, origin's or a tag are not drawn" 0 \
+  "$(jq --arg sha "$snapshot" 'map(select(.sha==$sha))|length' <<<"$graph")"
+expect "a detached checkout's commits are" 1 "$(jq --arg sha "$loose" 'map(select(.sha==$sha))|length' <<<"$graph")"
+rm -rf "$sandbox/api-loose"
+git worktree prune
+git update-ref -d refs/forgerdr/rounds/r1
+expect "an empty repository has no graph" "[]" "$(git init -q "$sandbox/empty" && git_ graph "$sandbox/empty" 0 10)"
+git init -q "$sandbox/odd"
+(cd "$sandbox/odd" && GIT_AUTHOR_NAME="$(printf 'ev\037il')" commit odd)
+expect "an author with a unit separator stays whole, and so does the time" "$(printf 'ev\037il') true" \
+  "$(git_ graph "$sandbox/odd" 0 10 | jq -r '.[0]|"\(.author) \(.at > 0)"')"
+
+show="$(git_ show "$repo" "$merge_sha")"
+expect "a merge shows what it brought, against its first parent" 'login.txt' \
+  "$(grep -E '^diff --git ' <<<"$show" | sed -E 's/^diff --git a\/(.*) b\/.*$/\1/' | tr '\n' ',' | sed 's/,$//')"
+expect "a commit shows its lines" '+theirs-1' "$(git_ show "$repo" "$(git rev-parse origin/main~1)" | grep -E '^\+theirs-1$')"
+expect "a long diff is cut, saying so" '\ forgerdr: cut at 3 lines' \
+  "$(FORGE_GIT_DIFF_MAX=3 git_ show "$repo" "$merge_sha" | tail -n 1)"
+expect "an unknown commit is refused" 1 "$(status_of git_ show "$repo" deadbeef)"
+
+expect "reads touch no index" same "$(cmp -s .git/index "$sandbox/index.before" && echo same || echo changed)"
+expect "a folder outside git is refused" 1 "$(status_of git_ refs "$sandbox")"
+expect "an unknown command is refused" 1 "$(status_of git_ nope)"
+
+# Operations, on a clone of their own.
+ops="$sandbox/ops"
+git clone -q "$origin" "$ops" 2>/dev/null
+cd "$ops"
+expect "an unknown operation is refused" 1 "$(status_of git_ run "$ops" nope)"
+expect "an argument that reads as an option is refused" 1 "$(status_of git_ run "$ops" switch --orphan)"
+op "$ops" branch fix/x "$first_sha"
+expect "branch makes one at a commit, staying where it was" "$first_sha main" \
+  "$(git rev-parse fix/x) $(git branch --show-current)"
+op "$ops" tag v2 "$first_sha"
+expect "tag tags a commit" "$first_sha" "$(git rev-parse 'v2^{commit}')"
+op "$ops" switch fix/x
+expect "switch changes the checkout's branch" fix/x "$(git branch --show-current)"
+op "$ops" switch main
+op "$ops" track refs/remotes/origin/feature/login
+expect "track makes the local branch that follows origin's" "feature/login origin/feature/login" \
+  "$(git branch --show-current) $(git rev-parse --abbrev-ref '@{upstream}')"
+git switch -q main
+
+git switch -q -c wip
+commit wip wip.txt
+git switch -q main
+expect "a name that git would read as a forced push is refused" 1 "$(status_of git_ run "$ops" push +wip)"
+op "$ops" push wip
+expect "push sends a branch and sets its own upstream" "$(git rev-parse wip) origin/wip" \
+  "$(git --git-dir="$origin" rev-parse wip) $(git rev-parse --abbrev-ref 'wip@{upstream}')"
+seen="$(git rev-parse origin/wip)"
+(cd "$other" && git fetch -q && git switch -q wip && commit meanwhile wip.txt && git push -q origin wip)
+git switch -q wip
+git commit -q --amend -m "wip again"
+git switch -q main
+expect "push-lease refuses when origin moved since it was seen" 1 "$(status_of git_ run "$ops" push-lease wip "$seen")"
+expect "and leaves origin where it was" "$(cd "$other" && git rev-parse wip)" "$(git --git-dir="$origin" rev-parse wip)"
+git fetch -q origin
+op "$ops" push-lease wip "$(git rev-parse origin/wip)"
+expect "push-lease sends when origin is where it was seen" "$(git rev-parse wip)" "$(git --git-dir="$origin" rev-parse wip)"
+git switch -q wip && git commit -q --amend -m "wip forced" && git switch -q main
+op "$ops" push-force wip
+expect "push-force sends whatever origin holds" "$(git rev-parse wip)" "$(git --git-dir="$origin" rev-parse wip)"
+op "$ops" delete-remote wip
+expect "delete-remote deletes origin's branch" 1 "$(status_of git --git-dir="$origin" rev-parse --verify -q refs/heads/wip)"
+git fetch -q --prune origin
+expect "a branch whose upstream origin deleted has none" "null 0" \
+  "$(git_ refs "$ops" | jq -r '.local[]|select(.name=="wip")|"\(.upstream) \(.ahead)"')"
+
+git branch -q side
+git worktree add -q "$sandbox/ops-side" side
+expect "delete refuses a branch open in another checkout" 1 "$(status_of git_ run "$ops" delete side)"
+expect "saying why, as git does" 1 "$(git_ run "$ops" delete side 2>&1 | grep -c "used by worktree\|checked out")"
+git switch -q -c unmerged && commit unmerged unmerged.txt && git switch -q main
+expect "delete refuses a branch with commits merged nowhere" 1 "$(status_of git_ run "$ops" delete unmerged)"
+op "$ops" delete-force unmerged
+expect "delete-force deletes it" 1 "$(status_of git rev-parse --verify -q refs/heads/unmerged)"
+git branch -q gone-1 && git branch -q gone-2 && git branch -q stays
+# Merged into the base on origin, whatever the checkout is on: git branch -d alone would look at HEAD.
+git switch -q -c elsewhere "$first_sha"
+op "$ops" clean gone-1 gone-2
+expect "clean deletes the branches named, merged into the base, and only them" "stays" \
+  "$(git branch --format='%(refname:short)' --list 'gone-*' 'stays' | tr '\n' ' ' | sed 's/ $//')"
+git switch -q main
+git switch -q -c not-merged && commit not-merged not-merged.txt && git switch -q main
+git branch -q gone-3
+expect "clean refuses a branch the base does not hold" 1 "$(status_of git_ run "$ops" clean gone-3 not-merged)"
+expect "and deletes none of them" "gone-3 not-merged" \
+  "$(git branch --format='%(refname:short)' --list 'gone-3' 'not-merged' | tr '\n' ' ' | sed 's/ $//')"
+git branch -q -D gone-3 not-merged elsewhere
+
+git switch -q -c pick
+commit picked picked.txt
+picked="$(git rev-parse HEAD)"
+git switch -q main
+op "$ops" cherry-pick "$picked"
+expect "cherry-pick brings a commit in" picked "$(git log -1 --format=%s)"
+op "$ops" revert HEAD
+expect "revert undoes it without an editor" 'Revert "picked"' "$(git log -1 --format=%s)"
+op "$ops" reset soft HEAD~1
+expect "reset soft keeps the changes staged" "D  picked.txt" "$(git status --porcelain)"
+op "$ops" reset hard HEAD
+expect "reset hard throws them away" "" "$(git status --porcelain)"
+expect "reset takes only soft, mixed or hard" 1 "$(status_of git_ run "$ops" reset keep HEAD)"
+git switch -q -c merged-in HEAD~1
+commit merged merged.txt
+git switch -q main
+op "$ops" merge refs/heads/merged-in
+expect "a merge's message names the branch as git does, not its full ref" "Merge branch 'merged-in'" \
+  "$(git log -1 --format=%s)"
+expect "merge brings a branch in without an editor" "merged.txt 2" \
+  "$(git diff --name-only 'HEAD^1' HEAD) $(git rev-list --parents -n 1 HEAD | wc -w | awk '{print $1 - 1}')"
+(cd "$other" && git switch -q -c theirs-side main && commit side side.txt && git push -q origin theirs-side && git switch -q main)
+git fetch -q origin
+op "$ops" merge refs/remotes/origin/theirs-side
+expect "and origin's branch as git does" "Merge remote-tracking branch 'origin/theirs-side'" "$(git log -1 --format=%s)"
+
+(cd "$other" && git switch -q main && git pull -q && commit later later.txt && git push -q origin main)
+git reset -q --hard origin/main
+op "$ops" pull
+expect "pull brings origin's commits" later "$(git log -1 --format=%s)"
+
+printf 'base\n' > 'a file.txt' && git add -A && git commit -qm "a file"
+git switch -q -c mine
+printf 'mine\n' > 'a file.txt' && git commit -qam mine
+git switch -q main
+printf 'theirs\n' > 'a file.txt' && git commit -qam theirs
+git switch -q mine
+expect "a rebase that conflicts fails" 1 "$(status_of git_ run "$ops" rebase refs/heads/main)"
+refs="$(git_ refs "$ops")"
+expect "and the checkout says it is rebasing" rebase "$(jq -r --arg top "$ops" '.head[$top].op' <<<"$refs")"
+expect "with the file in conflict, spaces and all" '["a file.txt"]' "$(jq -c --arg top "$ops" '.head[$top].conflicts' <<<"$refs")"
+op "$ops" theirs 'a file.txt'
+expect "in a rebase, theirs is the branch being rebased" mine "$(cat 'a file.txt')"
+op "$ops" resolve 'a file.txt'
+op "$ops" continue
+expect "continue ends the rebase without an editor" "null mine" \
+  "$(git_ refs "$ops" | jq -r --arg top "$ops" '.head[$top].op') $(git log -1 --format=%s)"
+git switch -q main
+before="$(git rev-parse HEAD)"
+git switch -q -c other-side "$(git rev-parse HEAD~1)"
+printf 'other\n' > 'a file.txt' && git commit -qam other
+git switch -q main
+expect "a merge that conflicts fails" 1 "$(status_of git_ run "$ops" merge other-side)"
+op "$ops" ours 'a file.txt'
+expect "in a merge, ours is the checkout's branch" theirs "$(cat 'a file.txt')"
+op "$ops" abort
+expect "abort puts it back" "null $before" "$(git_ refs "$ops" | jq -r --arg top "$ops" '.head[$top].op') $(git rev-parse HEAD)"
+expect "continue with nothing going on is refused" 1 "$(status_of git_ run "$ops" continue)"
+
+printf 'stash me\n' >> notes.txt
+git stash -q
+mine_stash="$(git rev-parse 'stash@{0}')"
+op "$ops" stash-apply 'stash@{0}' "$mine_stash"
+expect "stash-apply brings it back, keeping the stash" "1 1" "$(git status --porcelain | wc -l | tr -d ' ') $(git stash list | wc -l | tr -d ' ')"
+git checkout -q -- notes.txt
+# Another session stashes meanwhile: stash@{0} is not the one the panel read any more.
+printf 'theirs\n' >> notes.txt
+git stash -q
+expect "a stash that moved since it was read is not dropped" 1 "$(status_of git_ run "$ops" stash-drop 'stash@{0}' "$mine_stash")"
+expect "nor applied" 1 "$(status_of git_ run "$ops" stash-apply 'stash@{0}' "$mine_stash")"
+expect "and both stay" 2 "$(git stash list | wc -l | tr -d ' ')"
+op "$ops" stash-drop 'stash@{1}' "$mine_stash"
+expect "stash-drop drops the one read, by its commit" "1 $(git rev-parse 'stash@{0}')" \
+  "$(git stash list | wc -l | tr -d ' ') $(git stash list --format=%H | head -1)"
+git stash drop -q
+
+(cd "$other" && commit fetched fetched.txt && git push -q origin main)
+quiet git_ fetch "$ops"
+expect "fetch brings origin's refs" fetched "$(git log -1 --format=%s origin/main)"
+expect "fetch with no origin is refused" 1 "$(status_of git_ fetch "$lone")"
+# A git that asks for a password where nobody can answer: the panel offers a terminal instead.
+mkdir -p "$sandbox/bin"
+real_git="$(command -v git)"
+cat > "$sandbox/bin/git" <<EOF
+#!/usr/bin/env bash
+case " \$* " in
+  *" fetch "*|*" push "*) printf '%s\n' "\${GIT_TERMINAL_PROMPT:-unset}" > "$sandbox/prompt"
+    echo "fatal: could not read Username for 'https://example.invalid': terminal prompts disabled" >&2; exit 128 ;;
+esac
+exec "$real_git" "\$@"
+EOF
+chmod +x "$sandbox/bin/git"
+expect "a fetch that needs credentials exits 3" 3 "$(PATH="$sandbox/bin:$PATH" status_of git_ fetch "$ops")"
+expect "with git told never to ask" 0 "$(cat "$sandbox/prompt")"
+expect "so does a push" 3 "$(PATH="$sandbox/bin:$PATH" status_of git_ run "$ops" push main)"
+PATH="$sandbox/bin:$PATH" FORGE_GIT_PROMPT=1 status_of git_ fetch "$ops" >/dev/null
+expect "in a terminal, git may ask" unset "$(cat "$sandbox/prompt")"
+
+# A conflicted file named like pathspec magic (:!x, every path but x) is taken as the name it is.
+git switch -q main
+printf 'base\n' > ':!x' && printf 'base\n' > b.txt && git add -A && git commit -qm "magic base"
+git switch -q -c magic-theirs
+printf 'theirs\n' > ':!x' && printf 'theirs\n' > b.txt && git commit -qam "magic theirs"
+git switch -q main
+printf 'mine\n' > ':!x' && printf 'mine\n' > b.txt && git commit -qam "magic mine"
+quiet git merge magic-theirs || true
+printf 'resolved by hand\n' > b.txt
+op "$ops" ours ':!x'
+expect "keep mine on a file named like pathspec magic leaves the other files alone" "resolved by hand" "$(cat b.txt)"
+op "$ops" resolve ':!x'
+expect "and mark resolved stages that file alone" "b.txt" "$(git diff --name-only --diff-filter=U)"
+quiet git merge --abort
+
+# A tag named like origin's base shadows it in git's short names, so the base is named in full. With no origin/HEAD (a
+# remote added by hand and fetched), the base is main.
+git remote set-head origin -d
+git switch -q -c shadowed && commit shadowed shadowed.txt && git switch -q main
+git tag origin/main shadowed
+expect "a tag named like origin's base marks no branch merged" false \
+  "$(git_ refs "$ops" 2>/dev/null | jq -r '.local[]|select(.name=="shadowed").merged')"
+expect "nor lets clean delete it" 1 "$(status_of git_ run "$ops" clean shadowed)"
+# A tag named like a local branch: git's short names would read heads/main.
+git tag main "$first_sha"
+refs="$(git_ refs "$ops" 2>/dev/null)"
+expect "a branch a tag shadows keeps its name, its checkout and its upstream" "$ops false origin/main" \
+  "$(jq -r '.local[]|select(.name=="main")|"\(.worktree) \(.merged) \(.upstream)"' <<<"$refs")"
+git tag -d main >/dev/null
+# Origin holds a tag v9 and no branch v9 any more, which this checkout has not fetched yet.
+git push -q origin "$first_sha:refs/tags/v9"
+git update-ref refs/remotes/origin/v9 "$first_sha"
+quiet git_ run "$ops" delete-remote v9 || true
+expect "delete-remote deletes a branch, never a tag of the same name" "$first_sha" \
+  "$(git --git-dir="$origin" rev-parse --verify -q refs/tags/v9)"
+
+[ "$failures" -eq 0 ] || { printf '%s failure(s)\n' "$failures"; exit 1; }
+printf 'all passed\n'

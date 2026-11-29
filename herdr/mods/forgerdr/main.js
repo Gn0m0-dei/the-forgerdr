@@ -8,6 +8,9 @@ import { empty } from "./roles/empty.js";
 import { floor } from "./roles/floor.js";
 import { forgeMenu } from "./roles/forge-menu.js";
 import { gallery } from "./roles/gallery.js";
+import { gitAsk } from "./roles/git-ask.js";
+import { gitMenu } from "./roles/git-menu.js";
+import { gitPanel } from "./roles/git-panel.js";
 import { gnomeDialog } from "./roles/gnome.js";
 import { heat } from "./roles/heat.js";
 import { ide } from "./roles/ide.js";
@@ -47,6 +50,9 @@ const ROLES = {
   floor,
   "forge-menu": forgeMenu,
   gallery,
+  "git-ask": gitAsk,
+  "git-menu": gitMenu,
+  "git-panel": gitPanel,
   gnome: gnomeDialog,
   heat,
   ide,

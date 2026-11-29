@@ -185,6 +185,16 @@
                           },
                           "id": "changes",
                           "type": "block"
+                        },
+                        {
+                          "content": {
+                            "mod": "forgerdr",
+                            "props": {
+                              "role": "git-panel"
+                            }
+                          },
+                          "id": "git",
+                          "type": "block"
                         }
                       ],
                       "id": "panel-body",

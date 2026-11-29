@@ -6,6 +6,22 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- A Git panel in the forgerdr layout, beside the IDE and Changes: the shown forge's repository as a graph of its commits, every branch's, origin's and the tags', drawn in lanes with their merges, beside a column of its local branches (how far each is from origin, ↓ to bring and ↑ to send, the worktree that has it open and the golems at work there), origin's branches and its stashes. A long history is read in batches as the graph scrolls. The line between the graph and the column drags to give either more room; the column's width is kept. A click on a commit shows its files and its diff below; a click on a branch goes to its commit. The panel opens in the panes' place, a choice kept apart from the IDE's and Changes'. Its switch on the session bar tells how far the shown space's branch is from origin (↓3 ↑1).
+- With several repositories in the forge, a list at the top of the Git panel, with a search, picks the one shown; it follows the space on show until one is picked by hand there, and each repository in it tells how far its open branches are from origin and whether an operation stopped in one of its checkouts.
+- A right click in the Git panel offers what applies there, always in the checkout of the space on show: on a branch, switch to it (or show the space of the worktree that has it open), rebase onto it, merge it, pull, push, force push with lease (only when origin still has what the panel last read) or without, a new branch from it, a new worktree on it and delete it; on origin's branch, check it out as a local branch that follows it, a new worktree on it, rebase onto it, merge it and delete it on origin; on a commit, cherry-pick, revert, reset (soft, mixed, hard), a new branch or tag there; on a stash, apply or drop; on the local branches' head, delete the branches merged into the base that no checkout has open. There is no undo, so a hard reset, a force push, deleting a branch with commits pushed nowhere or origin's branch, cleaning the merged branches, dropping a stash, and a rebase or a reset of a checkout an AI session is at work in ask first, naming what is lost.
+- origin is fetched in the background every five minutes while the window shows, for the shown forge's repositories. A fetch, a pull or a push that asks for a password or a passphrase never waits on a prompt nobody sees: the panel says so and offers to run it in a terminal tab, where git may ask.
+- When a rebase, a merge, a cherry-pick or a revert stops on conflicts, the Git panel lists the files, each with Open in the IDE (the IDE switches to that checkout and its ttt opens the file), Open in Zed or VS Code (the ones installed), Keep mine, Keep theirs (mine is always the checkout's own branch, a rebase included, where git swaps them) and Mark resolved; Send to the session asks an AI session of the forge, in one prompt, to resolve them (it lists them from git itself, so no file name reaches its prompt), Continue goes on once none is left, and Abort puts everything back.
+
+### Changed
+
+- The Changes panel no longer reads the forge again when only git's own files change under `.git` (a fetch, a gc), what a checkout stands on aside: its index, its HEAD and its branches, a worktree's included.
+
+### Fixed
+
+- A tag on origin named like a branch (`main`, `origin/main`) no longer stands in for it: new worktrees, Claude Code's worktrees and Start work read the base and the ref they start from by their full names.
+
 ## [0.41.0] - 2026-11-28
 
 ### Added

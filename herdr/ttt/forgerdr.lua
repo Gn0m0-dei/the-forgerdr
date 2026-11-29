@@ -4,7 +4,9 @@
 --                       "order":"<id>", the last order it answered, once it answered one.
 --   FORGE_IDE_ORDER     the order forge-ide.sh leaves, the line "save <id>": every unsaved file saved, the order
 --                       emptied, then the state written with that id whatever the order did (every file saved, or one
---                       ttt asks about still listed and active), so the panel knows it was answered.
+--                       ttt asks about still listed and active), so the panel knows it was answered. Or the line
+--                       "open <id> <file>", which the Git panel leaves for a file in conflict: the file shown, answered
+--                       the same way.
 --   FORGE_IDE_CHECKOUT  the checkout, the state's checkout.
 -- Without FORGE_IDE_STATE (ttt run with this profile by hand) it writes and obeys nothing.
 -- plugin.ttt.json beside it grants exactly what it uses, system.exec mv among it: ttt.fs has no rename, and fs.write
@@ -36,6 +38,7 @@ local CONFIG = {
   bom = "\239\187\191",
   boot_retry_ms = 50,
   order_poll_ms = 300,
+  open_order = "open",
   save_order = "save",
   settle_ms = 300,
   show_final_newline = "editor.showTrailingNewline",
@@ -259,9 +262,19 @@ local function save_all()
   publish()
 end
 
+-- Shows a file, the active one from then on: opening a file sends no tab.change.
+local function open(path)
+  if not is_file(path) then
+    return
+  end
+  ttt.open_file(path)
+  active = path
+  publish()
+end
+
 local function obey_order()
-  local word, id = (fs.read(order_path) or ""):match("^%s*(%S+)%s*(%S*)")
-  if word ~= CONFIG.save_order then
+  local word, id, path = (fs.read(order_path) or ""):match("^%s*(%S+)%s*(%S*)%s*(.-)%s*$")
+  if word ~= CONFIG.save_order and word ~= CONFIG.open_order then
     return
   end
   -- Consumed before it runs: an order left meanwhile runs on the next poll.
@@ -269,7 +282,11 @@ local function obey_order()
   if not emptied then
     ttt.log("error", "forgerdr: cannot empty " .. order_path .. ": " .. error_message)
   end
-  save_all()
+  if word == CONFIG.open_order then
+    open(path)
+  else
+    save_all()
+  end
   -- Answered once the loop is over, never by a publish inside it.
   if id ~= "" then
     answered = id

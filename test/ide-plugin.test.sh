@@ -182,6 +182,20 @@ expect "one with nothing to save is answered too" "o2 []" "$(order_now) $(unsave
 release
 expect "no temporary file left beside it" "ide-test.json ide-test.order" "$(cd "$state_dir" && echo *)"
 
+# The order to open a file, as the Git panel leaves it for a file in conflict: the file shows in ttt, its path may hold
+# spaces, and the state carries the order's id once answered.
+fresh
+printf 'conflict\n' > "$checkout/c file.js"
+start_ttt "wait 300; $released" a.js
+eventually active_is "$checkout/a.js" || true
+tmp="$(mktemp "$order.XXXXXX")"
+printf 'open o3 %s\n' "$checkout/c file.js" > "$tmp"
+mv "$tmp" "$order"
+eventually order_is o3 || true
+expect "an open order shows the file and is answered" "o3 $checkout/c file.js" "$(order_now) $(active_now)"
+expect "and is consumed" consumed "$(consumed && echo consumed || echo pending)"
+release
+
 # Typed then deleted back to the saved text, in files whose buffer is not their bytes: CRLF, no final newline, a
 # UTF-8 BOM, empty. empty.txt is compared once the typing settles, the others when made active again (they are left
 # before they settle, unsaved until then). dirty.txt, typed into last, stays unsaved: the plugin seen alive.

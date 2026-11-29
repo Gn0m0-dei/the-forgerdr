@@ -264,6 +264,21 @@ expect "an item whose worktree path is taken stops before anything is made" 1 \
   "$(in_herdr status_of bash "$bin/forge-worktree.sh" --repo "$repo" --no-agent --branch feature/login-2 --title a one --branch feature/login --title b two)"
 expect "no space was opened" no "$(called herdr-app "do" space.new)"
 expect "no branch was made" "" "$(git -C "$repo" branch --list feature/login-2)"
+# The Git panel's New worktree on a branch only origin has: the local branch made follows origin's.
+git -C "$repo" push -q origin main:feature/only-there
+git -C "$repo" update-ref -d refs/remotes/origin/feature/only-there
+fakes_reset
+in_herdr bash "$bin/forge-worktree.sh" --repo "$repo" --no-agent --no-dev --branch feature/only-there \
+  --title feature/only-there feature/only-there >/dev/null
+there="$HOME/.herdr/worktrees/front/feature-only-there"
+expect "a worktree on a branch only origin has follows origin's" "feature/only-there origin/feature/only-there" \
+  "$(git -C "$there" branch --show-current 2>/dev/null) $(git -C "$there" rev-parse --abbrev-ref '@{upstream}' 2>/dev/null)"
+# Undone, for the counts below: the sandbox's folder gone, git told, the space line dropped.
+rm -rf "$there"
+git -C "$repo" worktree prune
+git -C "$repo" branch -q -D feature/only-there
+grep -v "^$there	" "$XDG_STATE_HOME/forgerdr/spaces.tsv" > "$sandbox/spaces.tsv" || true
+mv "$sandbox/spaces.tsv" "$XDG_STATE_HOME/forgerdr/spaces.tsv"
 
 # The New worktree dialog's way: --plan says what a run would make and makes nothing; --kind names the branch from the
 # kind, the item's id and the title, without asking the provider.
@@ -271,7 +286,7 @@ fakes_reset
 plan="$(bash "$bin/forge-worktree.sh" --plan --repo "$repo" --kind feature --title "Empty state on orders" '#1234')"
 expect "the plan names the branch from the kind, the id and the title" "feature/#1234-empty-state-on-orders" "$(jq -r .branch <<<"$plan")"
 expect "where it goes" "$HOME/.herdr/worktrees/front/feature-#1234-empty-state-on-orders" "$(jq -r .path <<<"$plan")"
-expect "its base and the ref it starts from" "main origin/main" "$(jq -r '"\(.base) \(.from)"' <<<"$plan")"
+expect "its base and the ref it starts from, named in full" "main refs/remotes/origin/main" "$(jq -r '"\(.base) \(.from)"' <<<"$plan")"
 expect "its dev server" "pnpm dev" "$(jq -r .dev <<<"$plan")"
 expect "on a port from 3000" yes "$([ "$(jq -r .port <<<"$plan")" -ge 3000 ] && echo yes || echo no)"
 expect "which worktree of the forge it is" 4 "$(jq -r .worktrees <<<"$plan")"
@@ -327,7 +342,7 @@ git -C "$repo" update-ref refs/remotes/origin/develop origin/main
 plan_of() { bash "$bin/forge-worktree.sh" --plan --repo "$repo" --kind "$1" --title "$2" "$3" | jq -r '"\(.branch) \(.base)"'; }
 expect "a chore, from develop" "chore/#7-update-dependencies develop" "$(plan_of chore "Update dependencies" 7)"
 expect "a hotfix, from the production branch" "hotfix/#8-login-crash main" "$(plan_of hotfix "Login crash" 8)"
-expect "where it starts" "origin/main" "$(bash "$bin/forge-worktree.sh" --plan --repo "$repo" --kind hotfix --title "Login crash" 8 | jq -r .from)"
+expect "where it starts, named in full" "refs/remotes/origin/main" "$(bash "$bin/forge-worktree.sh" --plan --repo "$repo" --kind hotfix --title "Login crash" 8 | jq -r .from)"
 expect "a release with an item carries its id" "release/#12-v1.2.0 develop" "$(plan_of release v1.2.0 12)"
 expect "a branch name git refuses shows in the plan" "1 yes" \
   "$(status_of bash "$bin/forge-worktree.sh" --plan --repo "$repo" --kind release --title 1.2.lock "") $( (bash "$bin/forge-worktree.sh" --plan --repo "$repo" --kind release --title 1.2.lock "" 2>&1 || true) | grep -q 'not a branch name git takes' && echo yes)"
