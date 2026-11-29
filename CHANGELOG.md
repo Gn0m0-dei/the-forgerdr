@@ -6,6 +6,8 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+## [0.42.0] - 2026-11-29
+
 ### Added
 
 - A Git panel in the forgerdr layout, beside the IDE and Changes: the shown forge's repository as a graph of its commits, every branch's, origin's and the tags', drawn in lanes with their merges, beside a column of its local branches (how far each is from origin, ↓ to bring and ↑ to send, the worktree that has it open and the golems at work there), origin's branches and its stashes. A long history is read in batches as the graph scrolls. The line between the graph and the column drags to give either more room; the column's width is kept. A click on a commit shows its files and its diff below; a click on a branch goes to its commit. The panel opens in the panes' place, a choice kept apart from the IDE's and Changes'. Its switch on the session bar tells how far the shown space's branch is from origin (↓3 ↑1).
