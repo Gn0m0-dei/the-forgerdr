@@ -21,7 +21,7 @@ The switch carries **how many files the forge changed**, with the panel shut, an
 
 While you scroll, the heads of what shows at the top **stay pinned** over the list: the repository, the checkout and the file you are reading. A click on a pinned head folds it without scrolling back, and the list stays where it was.
 
-The panel follows the files as they change, so an agent's edit shows by itself. A file git cannot read (no permission, a pipe, a folder with a repository of its own) is named at the top of its checkout, and hides no other.
+The panel follows the files as they change, so an agent's edit shows by itself; a fetch, which writes only under `.git`, does not make it read the forge again. A file git cannot read (no permission, a pipe, a folder with a repository of its own) is named at the top of its checkout, and hides no other.
 
 ## Comments, as on a pull request
 

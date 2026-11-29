@@ -50,6 +50,14 @@ export const STEPS: readonly Step[] = Object.freeze([
     title: "Into the code, in an IDE",
   },
   {
+    body: "The Git panel draws the forge's commits in lanes beside its branches, origin's and its stashes. A right click offers what applies there, and what has no undo asks first.",
+    card: { scale: 0.25, x: 0.2, y: 0.16 },
+    decide: "What to rebase, merge, push or throw away.",
+    screen: ScreenId.Git,
+    stage: { scale: 0.5, x: 0.19, y: 0.1 },
+    title: "Every branch, in a graph",
+  },
+  {
     body: "A review round snapshots what the agent changed. Comment on any line; each comment follows its line from round to round.",
     card: { scale: 0.25, x: 0.24, y: 0.5 },
     decide: "Request changes, or stamp the round.",

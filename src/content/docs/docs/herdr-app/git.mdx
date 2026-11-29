@@ -1,0 +1,89 @@
+---
+title: The Git panel
+description: The forge's commits drawn in lanes beside its branches, origin's and its stashes, with what a right click offers on each, the conflicts of an operation that stopped, and a fetch in the background.
+---
+
+import { withBase } from "#helpers/url.ts";
+
+`GIT` on the [session bar](../layout/#the-session-bar-and-the-panes) opens the Git panel, beside the [IDE](../ide/) and [Changes](../changes/): **the forge's repository as a graph of its commits**, beside a column of its branches, so you work the branches without leaving the forge. Its switch tells how far the branch of the space on show is from origin, `↓` for what origin has to bring and `↑` for what you have to send (`↓3 ↑1`).
+
+<img src={withBase("screens/20-git-panel.png")} width="1440" height="900" alt="The Git panel in the panes' place: the forge's commits in lanes with their merges and the chips of their branches, the local branches beside them with the worktree and the golems at work on each, and a commit's diff below." />
+
+The panel opens **in the panes' place**, since a graph beside its branches needs the room. The button at the right of its head puts it back beside the panes; the choice is kept, apart from the IDE's and Changes', so each opens the way you left it.
+
+## The graph
+
+- **Every branch at once:** the commits of your local branches, of origin's and of the tags, newest first, each branch in a lane of its colour, the merges drawn where they join. A checkout with no branch on (a rebase midway) shows its commits too. Nothing else is drawn: not the stash, not a review round's snapshots, not GitHub's pull refs.
+- **Chips** name what points at a commit: a local branch (lit when it is the branch of the checkout you act in, `⌂` when a checkout has it open, the golems at work there beside it), origin's branch, a tag, and a checkout's `HEAD` when it is on no branch.
+- A **long history** is read in batches as you scroll, so the panel opens at once on any repository.
+- **A click on a commit** shows its files and its diff below the graph, a merge's against its first parent; a click on a file folds it; `✕` closes the diff.
+- **The line between the graph and the column** drags, to give either more room; the column keeps its width.
+
+## The column
+
+- **Local:** each branch, how far it is from its upstream (`↓` `↑`), the folder of the checkout that has it open and the golems at work in that checkout. A click goes to its commit in the graph.
+- **Origin:** origin's branches.
+- **Stashes**, when there are any.
+
+Each part folds under its head.
+
+## Which checkout it acts in, and which repository it shows
+
+Every operation runs **in the checkout of the space on show**: open another worktree's space and the panel acts there. The head names that checkout and its branch. A branch another checkout has open is never switched to or deleted from here: its menu offers `Show its space` instead.
+
+In a [parent folder of repositories](../../way-of-working/parent-folders/), a list at the top of the panel, with a search, picks the repository shown. It follows the space on show; once you pick one by hand, it stays on it for that space. Each repository in the list tells how far its open branches are from origin and whether an operation stopped in one of its checkouts.
+
+## What a right click offers
+
+Only what applies where you click, and nothing that talks to origin in a repository without one.
+
+| On | It offers |
+|---|---|
+| A local branch | `Switch to` it (or `Show its space`), `Rebase` the branch you are on onto it, `Merge` it into the branch you are on, `Pull` it (in its own checkout), `Push` it (its upstream set), `Force push with lease`, `Force push`, a new branch from it, a new worktree on it, `Delete` it |
+| Origin's branch | `Check out` a local branch that follows it, a new worktree on it, rebase onto it, merge it, `Delete` it on origin |
+| A commit | `Cherry-pick` it, `Revert` it, `Reset` the branch you are on to it (`soft`, `mixed`, `hard`), a new branch or a new tag there |
+| A stash | `Apply` it in the checkout, `Drop` it |
+| The head of the local branches | delete every branch merged into the base that no checkout has open |
+| A file in conflict | see [Conflicts](#conflicts) |
+
+`Force push with lease` sends only while origin still has what the panel last read; if someone pushed in between, git refuses and nothing is lost. A new branch or tag asks for its name. A new worktree on a branch only origin has makes the local branch that follows it, opened as a space with a shell.
+
+## What asks first
+
+There is no undo, so these ask before they run, saying what is lost:
+
+- a **hard reset**: what the checkout holds uncommitted is thrown away;
+- **both force pushes**: origin's branch becomes yours;
+- **deleting a branch with commits pushed nowhere**, and **deleting a branch on origin**;
+- **cleaning the merged branches**, with their names;
+- **dropping a stash**;
+- a **rebase or a reset of a checkout an AI session is at work in**, naming the session, since it rewrites the files under it.
+
+The rest runs on the click. Operations run one at a time, in the order you picked them; what happened shows at the top of the panel, git's own words when it refused.
+
+## When origin asks for a password
+
+The panel never lets git ask where nobody can answer. When a fetch, a pull or a push needs a password, a username or an SSH passphrase, the panel says so and offers `Open in a terminal`, which runs the same operation in a tab of the space, where git can ask.
+
+## A fetch in the background
+
+forgerdr fetches origin **every five minutes** for the repositories of the forge on show, while the window shows, and the `↓` `↑` counts follow. `Fetch` at the top of the panel fetches now. A fetch writes only under `.git`, so the [Changes panel](../changes/) does not read the forge again for it.
+
+## Conflicts
+
+When a rebase, a merge, a cherry-pick or a revert stops on conflicts in the checkout you act in, a strip over the graph says so and lists the files in conflict.
+
+<img src={withBase("screens/20b-git-conflicts.png")} width="1440" height="900" alt="The Git panel over a rebase that stopped: the strip names the file in conflict, with the session to send the conflicts to, Continue waiting until none is left, and Abort." />
+
+A right click on a file offers:
+
+- **`Open in the IDE`**: the panel switches to the [IDE](../ide/) on that checkout and its ttt opens the file, its conflict markers in it, to fix it by hand;
+- **`Open in Zed`** and **`Open in VS Code`**, the ones installed;
+- **`Keep mine`** and **`Keep theirs`**, the whole file: mine is always the checkout's own branch, a rebase included, where git swaps ours and theirs;
+- **`Mark resolved`**.
+
+Over the files: **`Send to the session`** asks an AI session of the forge, picked from a list, to resolve them in one prompt (it lists them from git itself, and leaves continuing to you); **`Continue`** goes on once no file is left in conflict; **`Abort`** puts everything back as it was before the operation.
+
+## What it leaves out
+
+No commit (a session or the terminal makes them), no pull request or CI per branch, no undo through the reflog, and no view of a conflict hunk by hunk: ttt, Zed and VS Code show the markers. See [scripts](../../reference/scripts/#what-the-git-panel-runs) for what runs underneath.
