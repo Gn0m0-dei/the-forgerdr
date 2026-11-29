@@ -29,6 +29,7 @@ export const SIDEBAR: StarlightUserConfig["sidebar"] = [
       "docs/herdr-app/floor",
       "docs/herdr-app/ide",
       "docs/herdr-app/changes",
+      "docs/herdr-app/git",
       "docs/herdr-app/reviews",
       "docs/herdr-app/security-view",
       "docs/herdr-app/heat-updates-manual",

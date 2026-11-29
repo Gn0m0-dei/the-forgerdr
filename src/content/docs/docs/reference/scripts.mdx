@@ -17,7 +17,10 @@ bin/forge-session.sh   [--cwd PATH] [--no-agent] --group NAME --title TITLE <pro
 bin/forge-worktree-remove.sh [--discard | --force] <path>
 bin/forge-worktree-remove.sh --plan <folder>
 bin/forge-changes.sh    tree <repo>... | diff <folder> | own <folder>
+bin/forge-git.sh        refs <repo> | graph <repo> <skip> <max> | show <repo> <sha> | fetch <repo>
+bin/forge-git.sh        run <checkout> <op> [<arg>...]
 bin/forge-ide.sh        ensure|name|servers <checkout> | stop [--discard] <checkout> | order <checkout> save | dir
+bin/forge-ide.sh        order <checkout> open <file>
 bin/forge-ide.sh        editors | open zed|code <path>
 bin/forge-setup-keys.sh [--review KEY] [--worktree KEY] [--remove]
 bin/forge-update.sh     check | apply [--detach]
@@ -55,6 +58,17 @@ They print one JSON line per worktree, tab or pull request.
 - A file git cannot read (no permission, a pipe, a folder with a repository of its own or one that cannot be entered) is left out with a line `\ forgerdr: not shown: <path>`, and hides no other.
 - `own <folder>` makes the folder the panel keeps its comments in yours alone.
 
+## What the Git panel runs
+
+`forge-git.sh` is everything the [Git panel](../../herdr-app/git/) asks of git. Its reads write nothing under `.git` (no index refresh, no lock), and every name is passed in full (`refs/heads/…`, `refs/remotes/origin/…`), so a tag named like a branch never stands in for it.
+
+- `refs <repo>` answers the repository's branches (each with its upstream, how far it is from it, the checkout that has it open and whether the base holds it), origin's branches, the tags, the stashes, and each checkout's HEAD with the operation it is stopped in and its files in conflict, as JSON.
+- `graph <repo> <skip> <max>` answers a batch of the commits of the local branches, origin's, the tags and a checkout with no branch on, in topological order; no other ref.
+- `show <repo> <sha>` prints a commit's diff, a merge's against its first parent, cut as the Changes panel's diffs are.
+- `fetch <repo>` fetches origin, pruning what it deleted.
+- `run <checkout> <op>` runs one operation of a closed list in the checkout's folder: `switch`, `track`, `branch`, `tag`, `rebase`, `merge`, `pull`, `push`, `push-lease`, `push-force`, `delete`, `delete-force`, `delete-remote`, `clean`, `cherry-pick`, `revert`, `reset`, `stash-apply`, `stash-drop`, `ours`, `theirs`, `resolve`, `continue`, `abort`. An argument that reads as an option is refused; a stash is applied or dropped only while its place still holds the commit read there; `clean` deletes only branches the base holds, every one checked before any goes. Never an editor: a merge or a revert takes git's own message.
+- What talks to origin never waits on a prompt: it exits `3` when origin asked for credentials, and the panel runs the same command in a terminal tab with `FORGE_GIT_PROMPT=1`, where git may ask.
+
 ## What the IDE panel runs
 
 `forge-ide.sh` is what the [IDE panel](../../herdr-app/ide/) runs: one ttt per checkout, run by herdr-core as a terminal of its own named after the checkout's path, which lives on until it is stopped. `ensure`, `servers` and `editors` answer in JSON; `name`, `order` and `dir` print one line. Every path must be absolute.
@@ -63,6 +77,7 @@ They print one JSON line per worktree, tab or pull request.
 - `ensure <checkout>` starts the checkout's ttt, or says it runs already. When it cannot, it says why: ttt missing, its version unreadable, older than the 1.14.0 forgerdr needs, or forgerdr's ttt profile not installed.
 - `stop [--discard] <checkout>` ends it. It refuses while the ttt holds unsaved files, naming them, or while its state cannot be read, unless `--discard`, which loses them.
 - `order <checkout> save` has the ttt save the files it holds unsaved, and prints the order's id, which the ttt's state carries once it has answered.
+- `order <checkout> open <file>` has the ttt show a file, as the [Git panel](../../herdr-app/git/#conflicts) does for a file in conflict, with an id the same way; it waits while a save is not answered yet.
 - `dir` tells the folder the states are kept in, `~/.local/state/forgerdr/ide`, yours alone, and makes it.
 - `servers <checkout>` lists the language servers the checkout needs and the machine lacks, with the command that installs each, or the program that command needs when it is missing too.
 - `editors` lists the editors installed (Zed, then VS Code), and `open zed|code <path>` opens a folder in one.
