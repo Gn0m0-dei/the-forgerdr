@@ -3,6 +3,7 @@
 // that stopped. Pure: Node tests it (test/herdr-git.test.mjs).
 import { deepestHolder } from "./changes.js";
 import { counted } from "./format.js";
+import { monoAdvance } from "./round.js";
 
 /** @typedef {import("./changes.js").SessionOption} SessionOption */
 /** @typedef {import("./changes.js").TreeRepo} TreeRepo */
@@ -17,7 +18,8 @@ import { counted } from "./format.js";
  * @property {number} ahead commits it has that its upstream lacks
  * @property {number} behind commits its upstream has that it lacks
  * @property {string | null} worktree the checkout that has it open, by folder
- * @property {boolean} merged the base holds it, it is not the base and no checkout has it open
+ * @property {boolean} held the base holds it and it is not the base, open in a checkout or not
+ * @property {boolean} merged held, and no checkout has it open
  */
 
 /** @typedef {{ name: string, sha: string }} NamedRef */
@@ -245,6 +247,8 @@ export const GIT_OP = Object.freeze({
   delete: "delete",
   deleteForce: "delete-force",
   deleteRemote: "delete-remote",
+  detach: "detach",
+  fastForward: "fast-forward",
   merge: "merge",
   ours: "ours",
   pull: "pull",
@@ -252,6 +256,7 @@ export const GIT_OP = Object.freeze({
   pushForce: "push-force",
   pushLease: "push-lease",
   rebase: "rebase",
+  rename: "rename",
   reset: "reset",
   resolve: "resolve",
   revert: "revert",
@@ -261,6 +266,8 @@ export const GIT_OP = Object.freeze({
   tag: "tag",
   theirs: "theirs",
   track: "track",
+  unsetUpstream: "unset-upstream",
+  upstream: "upstream",
 });
 
 /** @typedef {typeof GIT_OP[keyof typeof GIT_OP]} GitOp */
@@ -280,6 +287,7 @@ export const ASK = Object.freeze({
   hard: "hard",
   remote: "remote",
   unpushed: "unpushed",
+  worktree: "worktree",
 });
 
 /** @typedef {typeof ASK[keyof typeof ASK]} AskKind */
@@ -299,23 +307,51 @@ const ASKED = {
   [GIT_OP.stashDrop]: ASK.drop,
 };
 
-// What rewrites the checkout's branch under an agent at work in it.
+// What rewrites or changes the checkout's branch under an agent at work in it.
 /** @type {ReadonlySet<GitOp>} */
-const UNDER_AGENT = new Set([GIT_OP.rebase, GIT_OP.reset]);
+const UNDER_AGENT = new Set([
+  GIT_OP.detach,
+  GIT_OP.rebase,
+  GIT_OP.reset,
+  GIT_OP.switch,
+  GIT_OP.track,
+]);
+
+// What takes a branch from the worktree that has it open, named after it, removing that worktree first.
+/** @type {ReadonlySet<GitOp>} */
+const FROM_WORKTREE = new Set([
+  GIT_OP.delete,
+  GIT_OP.deleteForce,
+  GIT_OP.switch,
+]);
 
 const HARD = "hard";
 
 /**
- * What an operation asks first, if anything: a hard reset, a force push, a branch deleted with commits pushed nowhere,
- * origin's branch deleted, the merged branches cleaned, a stash dropped; and a rebase or a reset of a checkout an AI
- * session is at work in.
+ * Whether an operation takes its branch from the worktree that has it open, removing that worktree first: it asks
+ * first, and it is given the time a whole tree takes to delete.
+ * @param {GitCommand} command
+ */
+export const removesWorktree = ({ op, args }) =>
+  FROM_WORKTREE.has(op) && args.length === 2;
+
+/**
+ * What an operation asks first, if anything: a hard reset, a worktree removed to take its branch, a force push, a
+ * branch deleted with commits pushed nowhere, origin's branch deleted, the merged branches cleaned, a stash dropped; and
+ * a checkout, a rebase or a reset of a checkout an AI session is at work in.
  * @param {GitCommand} command
  * @param {string | null} working the session at work in the checkout acted in, by its title
  * @returns {Ask | null}
  */
-export const askOf = ({ op, args }, working) => {
+export const askOf = (command, working) => {
+  const { op, args } = command;
   if (op === GIT_OP.reset && args.at(0) === HARD)
     return { agent: working, kind: ASK.hard };
+  if (removesWorktree(command))
+    return {
+      agent: UNDER_AGENT.has(op) ? working : null,
+      kind: ASK.worktree,
+    };
   const kind = ASKED[op];
   if (kind !== undefined) return { agent: null, kind };
   return UNDER_AGENT.has(op) && working !== null
@@ -355,6 +391,7 @@ export const ACTION = Object.freeze({
   editor: "editor",
   ide: "ide",
   name: "name",
+  remove: "remove",
   show: "show",
   worktree: "worktree",
 });
@@ -362,14 +399,22 @@ export const ACTION = Object.freeze({
 /** @typedef {typeof ACTION[keyof typeof ACTION]} ActionKind */
 
 /**
- * The fields each action carries, by its kind: an operation and what it asks first; the name a new branch or tag asks
- * for, at a commit; the checkout whose space to show; the branch a worktree is made on; a file to open in the IDE or in
- * an editor.
+ * What an operation that asks a name first names: a new branch or tag at a commit, a branch's new name, or origin's
+ * branch a branch follows.
+ * @typedef {typeof GIT_OP.branch | typeof GIT_OP.tag | typeof GIT_OP.rename | typeof GIT_OP.upstream} NameOp
+ */
+
+/**
+ * The fields each action carries, by its kind: an operation and what it asks first; a name to ask for an operation, of
+ * a subject (the commit a new branch or tag is made at, the branch renamed or given an upstream) with the field filled
+ * in first; the checkout whose space to show; the worktree to remove, as the forge's Remove worktree does; the branch a
+ * worktree is made on; a file to open in the IDE or in an editor.
  * @typedef {object} GitActionFields
  * @property {{ command: GitCommand, ask: Ask | null }} command
  * @property {{ editor: Editor, path: string }} editor
  * @property {{ top: string, path: string }} ide
- * @property {{ op: "branch" | "tag", top: string, at: string }} name
+ * @property {{ op: NameOp, top: string, subject: string, value: string }} name
+ * @property {{ top: string }} remove
  * @property {{ top: string }} show
  * @property {{ branch: string }} worktree
  */
@@ -450,6 +495,124 @@ const deleteRemote = ({ refs, working }, name) =>
     : [];
 
 /**
+ * @param {NameOp} op
+ * @param {string} subject
+ * @param {string} top
+ * @param {string} label
+ * @param {string} [value] what the field holds first
+ * @returns {GitMenuItem}
+ */
+const asking = (op, subject, top, label, value = "") => ({
+  action: { kind: ACTION.name, op, subject, top, value },
+  label,
+});
+
+/** @param {string} top @returns {GitMenuItem} */
+const showSpace = (top) => ({
+  action: { kind: ACTION.show, top },
+  label: "Show its space",
+});
+
+/**
+ * What checks a local branch out in the checkout acted in: there when it is open nowhere; from the worktree that has it
+ * open, removing that worktree first; never from the main checkout, whose space is shown instead; nothing for the
+ * branch the checkout acted in has open.
+ * @param {BranchRef} branch
+ * @param {MenuContext} context
+ * @returns {GitMenuItem | null}
+ */
+const checkoutOf = ({ name, worktree }, { acting, refs, working }) => {
+  if (worktree === null)
+    return run(GIT_OP.switch, [name], `Check out ${name}`, acting.top, working);
+  if (worktree === acting.top) return null;
+  if (worktree === refs.repo) return showSpace(worktree);
+  return run(
+    GIT_OP.switch,
+    [name, worktree],
+    `Check out ${name}, removing its worktree`,
+    acting.top,
+    working,
+  );
+};
+
+/**
+ * What pulls a branch: in the checkout that has it open; open nowhere and following origin, a fast-forward to origin's.
+ * @param {BranchRef} branch
+ * @param {MenuContext} context
+ * @returns {GitMenuItem[]}
+ */
+const pullOf = ({ name, upstream, worktree }, { refs, working }) => {
+  if (!refs.origin || upstream === null) return [];
+  if (worktree !== null)
+    return [run(GIT_OP.pull, [], `Pull ${name}`, worktree, working)];
+  return upstream.startsWith(ORIGIN)
+    ? [run(GIT_OP.fastForward, [name], `Pull ${name}`, refs.repo, working)]
+    : [];
+};
+
+/**
+ * What sets or unsets the branch of origin a branch follows; the field filled with origin's of its name when there is.
+ * @param {BranchRef} branch
+ * @param {MenuContext} context
+ * @returns {GitMenuItem[]}
+ */
+const upstreamOf = ({ name, upstream }, { refs, working }) => {
+  const same = `${ORIGIN}${name}`;
+  return [
+    ...(refs.origin
+      ? [
+          asking(
+            GIT_OP.upstream,
+            name,
+            refs.repo,
+            `Set upstream of ${name}…`,
+            refs.remote.some((one) => one.name === same) ? same : "",
+          ),
+        ]
+      : []),
+    ...(upstream === null
+      ? []
+      : [
+          run(
+            GIT_OP.unsetUpstream,
+            [name],
+            `Unset upstream of ${name}`,
+            refs.repo,
+            working,
+          ),
+        ]),
+  ];
+};
+
+/**
+ * What deletes a branch: open nowhere; open in a worktree other than the checkout acted in, removing it first; never
+ * the main checkout's. With commits nobody else has (ahead of its upstream, or none and the base holding it not), by
+ * force, which asks first.
+ * @param {BranchRef} branch
+ * @param {MenuContext} context
+ * @returns {GitMenuItem[]}
+ */
+const deleteOf = (branch, { acting, refs, working }) => {
+  const { name, worktree } = branch;
+  const unpushed =
+    branch.ahead > 0 || (branch.upstream === null && !branch.held);
+  const op = unpushed ? GIT_OP.deleteForce : GIT_OP.delete;
+  if (worktree === null)
+    return [run(op, [name], `Delete ${name}`, refs.repo, working)];
+  return worktree === acting.top || worktree === refs.repo
+    ? []
+    : [
+        run(
+          op,
+          [name, worktree],
+          `Delete ${name}, removing its worktree`,
+          refs.repo,
+          working,
+        ),
+      ];
+};
+
+/**
  * @param {BranchRef} branch
  * @param {MenuContext} context
  * @returns {GitMenuItem[]}
@@ -457,27 +620,15 @@ const deleteRemote = ({ refs, working }, name) =>
 const branchItems = (branch, context) => {
   const { acting, refs, working } = context;
   const { name, worktree } = branch;
-  const elsewhere = worktree !== null && worktree !== acting.top;
+  const checkout = checkoutOf(branch, context);
+  // Open in a worktree of its own: never the main checkout, which stays.
+  const linked = worktree !== null && worktree !== refs.repo;
   const remote = refs.remote.find((one) => one.name === `${ORIGIN}${name}`);
-  // Commits nobody else has: ahead of its upstream, or no upstream and merged nowhere.
-  const unpushed =
-    branch.ahead > 0 || (branch.upstream === null && !branch.merged);
   return [
-    ...(worktree === null
-      ? [run(GIT_OP.switch, [name], `Switch to ${name}`, acting.top, working)]
-      : []),
-    ...(elsewhere
-      ? [
-          {
-            action: { kind: ACTION.show, top: worktree },
-            label: "Show its space",
-          },
-        ]
-      : []),
+    ...(checkout === null ? [] : [checkout]),
+    ...(linked && worktree !== acting.top ? [showSpace(worktree)] : []),
     ...rebaseAndMerge(context, name, `${REFS.heads}${name}`),
-    ...(refs.origin && branch.upstream !== null && worktree !== null
-      ? [run(GIT_OP.pull, [], `Pull ${name}`, worktree, working)]
-      : []),
+    ...pullOf(branch, context),
     ...(refs.origin
       ? [run(GIT_OP.push, [name], `Push ${name}`, refs.repo, working)]
       : []),
@@ -503,30 +654,26 @@ const branchItems = (branch, context) => {
           ),
         ]
       : []),
-    {
-      action: {
-        at: branch.sha,
-        kind: ACTION.name,
-        op: GIT_OP.branch,
-        top: refs.repo,
-      },
-      label: `New branch from ${name}…`,
-    },
+    ...upstreamOf(branch, context),
+    asking(GIT_OP.branch, branch.sha, refs.repo, `New branch from ${name}…`),
+    asking(GIT_OP.rename, name, refs.repo, `Rename ${name}…`, name),
     ...(worktree === null
       ? [
           {
             action: { branch: name, kind: ACTION.worktree },
             label: `New worktree on ${name}`,
           },
-          run(
-            unpushed ? GIT_OP.deleteForce : GIT_OP.delete,
-            [name],
-            `Delete ${name}`,
-            refs.repo,
-            working,
-          ),
         ]
       : []),
+    ...(linked
+      ? [
+          {
+            action: { kind: ACTION.remove, top: worktree },
+            label: "Remove worktree…",
+          },
+        ]
+      : []),
+    ...deleteOf(branch, context),
   ];
 };
 
@@ -538,38 +685,64 @@ const branchItems = (branch, context) => {
 const remoteItems = (remote, context) => {
   const name = remote.slice(ORIGIN.length);
   const ref = `${REFS.remotes}${remote}`;
-  const local = context.refs.local.some((one) => one.name === name);
+  const local = context.refs.local.find((one) => one.name === name);
+  const checkout = remoteCheckout(remote, context);
   return [
-    ...(local
-      ? []
-      : [
-          run(
-            GIT_OP.track,
-            [ref],
-            `Check out ${name}`,
-            context.acting.top,
-            context.working,
-          ),
+    ...(checkout === null ? [] : [checkout]),
+    ...(local === undefined
+      ? [
           {
             action: { branch: name, kind: ACTION.worktree },
             label: `New worktree on ${name}`,
           },
-        ]),
+        ]
+      : []),
     ...rebaseAndMerge(context, remote, ref),
     ...deleteRemote(context, name),
   ];
 };
 
+/**
+ * What checks origin's branch out: the local branch of its name when there is one, by its rules; else a new local one
+ * that follows it.
+ * @param {string} remote origin/<name>
+ * @param {MenuContext} context
+ * @returns {GitMenuItem | null}
+ */
+const remoteCheckout = (remote, context) => {
+  const name = remote.slice(ORIGIN.length);
+  const local = context.refs.local.find((one) => one.name === name);
+  return local === undefined
+    ? run(
+        GIT_OP.track,
+        [`${REFS.remotes}${remote}`],
+        `Check out ${name}`,
+        context.acting.top,
+        context.working,
+      )
+    : checkoutOf(local, context);
+};
+
 const RESETS = Object.freeze(["soft", "mixed", HARD]);
+
+/**
+ * What checks a commit out in the checkout acted in, leaving it on no branch.
+ * @param {string} sha
+ * @param {MenuContext} context
+ */
+const commitCheckout = (sha, { acting, working }) =>
+  run(GIT_OP.detach, [sha], "Check out this commit", acting.top, working);
 
 /**
  * @param {string} sha
  * @param {MenuContext} context
  * @returns {GitMenuItem[]}
  */
-const commitItems = (sha, { acting, refs, working }) => {
+const commitItems = (sha, context) => {
+  const { acting, refs, working } = context;
   const branch = acting.branch ?? "HEAD";
   return [
+    commitCheckout(sha, context),
     run(
       GIT_OP.cherryPick,
       [sha],
@@ -587,14 +760,8 @@ const commitItems = (sha, { acting, refs, working }) => {
         working,
       ),
     ),
-    {
-      action: { at: sha, kind: ACTION.name, op: GIT_OP.branch, top: refs.repo },
-      label: "New branch here…",
-    },
-    {
-      action: { at: sha, kind: ACTION.name, op: GIT_OP.tag, top: refs.repo },
-      label: "New tag here…",
-    },
+    asking(GIT_OP.branch, sha, refs.repo, "New branch here…"),
+    asking(GIT_OP.tag, sha, refs.repo, "New tag here…"),
   ];
 };
 
@@ -711,8 +878,111 @@ const ITEMS = Object.freeze({
 });
 
 /**
- * What a right click offers on a target, only what applies: nothing that talks to origin without one; a branch another
- * checkout has open shows that checkout's space rather than being switched to or deleted.
+ * What a double click checks out, as the menu offers it: a local branch or origin's; null for anything else, or for the
+ * branch the checkout acted in has open already.
+ * @param {GitTarget} target
+ * @param {MenuContext} context
+ * @returns {GitMenuItem | null}
+ */
+export const checkoutItem = (target, context) => {
+  if (target.kind === TARGET.remote)
+    return remoteCheckout(target.name, context);
+  if (target.kind !== TARGET.branch) return null;
+  const branch = context.refs.local.find((one) => one.name === target.name);
+  return branch === undefined ? null : checkoutOf(branch, context);
+};
+
+// How a commit's row lays its chips out, in pixels: kit/git-panel.js draws them by these, and a double click tells which
+// one the pointer is on by them. The row's left padding and the gap between its pieces; a chip's border and padding,
+// on each side, the gap inside it, its name's glyphs (Maple Mono's advance is 0.6 em, at 10), the mark of a checkout
+// that has it open (one glyph), a golem's icon, a chip's most, and its name's size.
+// forge: the glyphs computed from the font's advance, not measured; measure the chips once the runtime can.
+const CHIP_TEXT = 10;
+export const CHIP_ROW = Object.freeze({
+  border: 1,
+  edge: 6,
+  gap: 6,
+  glyph: monoAdvance(CHIP_TEXT),
+  golem: 12,
+  inner: 4,
+  mark: monoAdvance(CHIP_TEXT),
+  most: 150,
+  pad: 5,
+  text: CHIP_TEXT,
+});
+
+/** Where a branch chip spans across its row. @typedef {{ chip: Chip, from: number, to: number }} ChipSpan */
+
+/**
+ * @param {Chip} chip
+ * @param {(top: string) => number} golems
+ */
+const chipWidth = (chip, golems) => {
+  // The checkout that has it open: its mark, and its golems.
+  const open = chip.kind === CHIP.local ? chip.worktree : null;
+  return Math.min(
+    CHIP_ROW.most,
+    2 * (CHIP_ROW.border + CHIP_ROW.pad) +
+      chip.name.length * CHIP_ROW.glyph +
+      (open === null
+        ? 0
+        : CHIP_ROW.inner +
+          CHIP_ROW.mark +
+          golems(open) * (CHIP_ROW.inner + CHIP_ROW.golem)),
+  );
+};
+
+/**
+ * Where a commit's branch chips, its own and origin's, span across its row; the tags and a detached HEAD come after
+ * them (chipsBySha), so they move none and are left out.
+ * @param {Chip[]} chips the row's, in the order drawn
+ * @param {number} lanes how many the list draws
+ * @param {(top: string) => number} golems how many AI sessions the row shows on a checkout's chip
+ * @returns {ChipSpan[]}
+ */
+export const chipSpans = (chips, lanes, golems) => {
+  let from = CHIP_ROW.edge + lanes * GRAPH.lane + CHIP_ROW.gap;
+  return chips
+    .filter(({ kind }) => kind === CHIP.local || kind === CHIP.remote)
+    .map((chip) => {
+      const to = from + chipWidth(chip, golems);
+      const span = { chip, from, to };
+      from = to + CHIP_ROW.gap;
+      return span;
+    });
+};
+
+/**
+ * What a double click on a commit's row checks out: the branch whose chip it lands on, as the column's double click
+ * does; anywhere else, the commit, unless the checkout acted in is on it already (nothing then, as on its branch's
+ * chip: a double click never leaves it on no branch by the way).
+ * @param {number} x across the row, in pixels
+ * @param {string} sha
+ * @param {Chip[]} chips the row's
+ * @param {number} lanes how many the list draws
+ * @param {(top: string) => number} golems how many AI sessions the row shows on a checkout's chip
+ * @param {MenuContext} context
+ * @returns {GitMenuItem | null}
+ */
+export const graphCheckoutItem = (x, sha, chips, lanes, golems, context) => {
+  const chip =
+    chipSpans(chips, lanes, golems).find(({ from, to }) => x >= from && x < to)
+      ?.chip ?? null;
+  if (chip === null)
+    return context.refs.head[context.acting.top]?.sha === sha
+      ? null
+      : commitCheckout(sha, context);
+  return checkoutItem(
+    chip.kind === CHIP.remote
+      ? { kind: TARGET.remote, name: chip.name }
+      : { kind: TARGET.branch, name: chip.name },
+    context,
+  );
+};
+
+/**
+ * What a right click offers on a target, only what applies: nothing that talks to origin without one; a branch open in
+ * another worktree is taken from it by removing that worktree first; the main checkout's branch shows its space.
  * @template {TargetKind} K
  * @param {{ kind: K } & GitTargetFields[K]} target
  * @param {MenuContext} context
@@ -932,7 +1202,7 @@ export const columnRows = (refs, shut) => [
         "Stashes",
         refs.stashes.map((stash) => ({
           height: COLUMN_ROW.item,
-          key: `stash:${stash.ref}`,
+          key: `stash:${stash.sha}`,
           kind: "stash",
           stash,
         })),
@@ -946,12 +1216,16 @@ export const columnRows = (refs, shut) => [
  * @typedef {{ title: string, lines: string[], confirm: string }} AskText
  */
 
+/** @param {string} branch */
+const unpushedLine = (branch) =>
+  `${branch} has commits pushed nowhere: they are lost with it.`;
+
 /** @type {Record<AskKind, (command: GitCommand) => Omit<AskText, "title">>} */
 const ASK_TEXT = {
   [ASK.agent]: () => ({
     confirm: "Go ahead",
     lines: [
-      "It rewrites the branch of the checkout an AI session is at work in, under the files it is changing.",
+      "It changes the branch or the files of the checkout an AI session is at work in, under the work it is doing.",
     ],
   }),
   [ASK.clean]: ({ args }) => ({
@@ -986,8 +1260,15 @@ const ASK_TEXT = {
   }),
   [ASK.unpushed]: ({ args }) => ({
     confirm: "Delete it",
+    lines: [unpushedLine(args.at(0) ?? "The branch")],
+  }),
+  [ASK.worktree]: ({ args, op }) => ({
+    confirm: op === GIT_OP.switch ? "Check out" : "Delete it",
     lines: [
-      `${args.at(0) ?? "The branch"} has commits pushed nowhere: they are lost with it.`,
+      `Its worktree, ${args.at(1) ?? ""}, is removed and the spaces open on it close. Uncommitted work, unsaved files in its IDE or a golem at work there keep it.`,
+      ...(op === GIT_OP.deleteForce
+        ? [unpushedLine(args.at(0) ?? "The branch")]
+        : []),
     ],
   }),
 };
@@ -1012,6 +1293,118 @@ export const askText = (ask, command) => {
     title: command.label,
   };
 };
+
+/**
+ * What a name asked makes of its operation: its arguments and what the panel calls it.
+ * @typedef {Pick<GitCommand, "args" | "label">} NameOrder
+ */
+
+/** How a name asked makes its operation's arguments and label. @type {Record<NameOp, (subject: string, name: string) => NameOrder>} */
+const NAME_ORDER = {
+  [GIT_OP.branch]: (at, name) => ({
+    args: [name, at],
+    label: `New branch ${name}`,
+  }),
+  [GIT_OP.rename]: (branch, name) => ({
+    args: [branch, name],
+    label: `Rename ${branch} to ${name}`,
+  }),
+  [GIT_OP.tag]: (at, name) => ({ args: [name, at], label: `New tag ${name}` }),
+  [GIT_OP.upstream]: (branch, name) => {
+    const short = name.startsWith(ORIGIN) ? name.slice(ORIGIN.length) : name;
+    return {
+      args: [branch, short],
+      label: `Set upstream of ${branch} to ${ORIGIN}${short}`,
+    };
+  },
+};
+
+/**
+ * The order a name asked makes: origin's branch an upstream names is given without origin/, which is taken off once.
+ * @param {NameOp} op
+ * @param {string} subject the commit or the branch it is asked for
+ * @param {string} name as typed, trimmed
+ */
+export const nameOrder = (op, subject, name) => NAME_ORDER[op](subject, name);
+
+const SHORT_SHA = 10;
+
+/**
+ * What the dialog that asks a name says: its title, a line, its yes and what its empty field shows.
+ * @typedef {{ title: string, line: string, confirm: string, placeholder: string }} NameText
+ */
+
+/** @type {Record<NameOp, (subject: string, repo: string) => NameText>} */
+const NAME_TEXT = {
+  [GIT_OP.branch]: (at, repo) => ({
+    confirm: "Create",
+    line: `At ${at.slice(0, SHORT_SHA)}, in ${repo}.`,
+    placeholder: "Its name…",
+    title: "New branch",
+  }),
+  [GIT_OP.rename]: (branch) => ({
+    confirm: "Rename",
+    line: "Its new name: the branch of origin it follows and the worktree that has it open keep it.",
+    placeholder: "Its new name…",
+    title: `Rename ${branch}`,
+  }),
+  [GIT_OP.tag]: (at, repo) => ({
+    confirm: "Create",
+    line: `At ${at.slice(0, SHORT_SHA)}, in ${repo}.`,
+    placeholder: "Its name…",
+    title: "New tag",
+  }),
+  [GIT_OP.upstream]: (branch) => ({
+    confirm: "Set",
+    line: `The branch of origin ${branch} follows, as origin/<name>.`,
+    placeholder: "origin/…",
+    title: `Set upstream of ${branch}`,
+  }),
+};
+
+/**
+ * What the dialog that asks a name for an operation says.
+ * @param {NameOp} op
+ * @param {string} subject the commit or the branch it is asked for
+ * @param {string} repo
+ */
+export const nameText = (op, subject, repo) => NAME_TEXT[op](subject, repo);
+
+/**
+ * A line of what git said when an operation failed: its words, or a file it names (git indents those).
+ * @typedef {{ text: string, file: boolean }} FailureLine
+ */
+
+/**
+ * What the dialog says when an operation could not be done: what could not, and why.
+ * @typedef {{ title: string, lines: FailureLine[] }} FailureText
+ */
+
+// What git and forgerdr put before a line that says why (an empty hint has no space after it), and the last word git
+// adds when it gave up.
+const SAID = /^(error|fatal|hint|warning|forgerdr):\s?/;
+const ABORTING = "Aborting";
+
+// What "Can't" takes before an operation's label that names a thing to make.
+/** @type {Partial<Record<GitOp, string>>} */
+const MAKE = { [GIT_OP.branch]: "make a ", [GIT_OP.tag]: "make a " };
+
+/**
+ * What the dialog says when an operation failed: "Can't" and its label, then git's own words without their prefixes,
+ * its empty lines and its last "Aborting", the files it names apart.
+ * @param {Pick<GitCommand, "label" | "op">} command the operation, as the menu said it
+ * @param {string} message what came of it (bridges/git-panel.js runOrder)
+ * @returns {FailureText}
+ */
+export const failureText = ({ label, op }, message) => ({
+  lines: message.split("\n").flatMap((line) => {
+    const text = line.replace(SAID, "").trim();
+    return text === "" || text === ABORTING
+      ? []
+      : [{ file: line.startsWith("\t"), text }];
+  }),
+  title: `Can't ${MAKE[op] ?? ""}${label.charAt(0).toLowerCase()}${label.slice(1)}`,
+});
 
 /**
  * An order the menu or the dialog leaves for the panel: a command, in a repository, under a fresh id, and when it was

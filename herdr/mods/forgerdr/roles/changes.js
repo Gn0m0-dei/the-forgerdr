@@ -83,7 +83,16 @@ import { diffLine, fileHeader, hunkHead } from "../kit/review.js";
 import { ICON, iconButton } from "../kit/sprites.js";
 import { fill, text, wrapped } from "../kit/text.js";
 import { tokens, withAlpha } from "../kit/tokens.js";
-import { lineSpot, parseDiff, sendableTo } from "../round.js";
+import {
+  codeRoom,
+  lineSpot,
+  longestLine,
+  parseDiff,
+  sendableTo,
+  shownShift,
+  sideDelta,
+  sideScroll,
+} from "../round.js";
 import { SIDE_PANEL } from "../sessions.js";
 
 /** @typedef {import("gpui-kit").AsyncContext} AsyncContext */
@@ -197,6 +206,11 @@ export const changes = (cx) => {
    */
   /** @type {Drawn | null} */
   let drawn = null;
+  // How far each file's code is scrolled sideways, and how far its longest line reaches, in characters: by fileKey.
+  /** @type {Map<string, number>} */
+  let shifts = new Map();
+  /** @type {Map<string, number>} */
+  let reach = new Map();
   const scroll = VirtualListScrollHandle.new();
   /** @type {number[]} the heads pinned over the list's top, by row index (changes.js pinnedHeads) */
   let pins = [];
@@ -243,6 +257,15 @@ export const changes = (cx) => {
         tree: treeNow() ?? [],
       });
       drawn = { key, rows, ...layoutRows(rows) };
+      reach = new Map(
+        rows.flatMap((row) =>
+          row.kind === "file"
+            ? [[fileKey(row.top, row.file.path), longestLine(row.file)]]
+            : [],
+        ),
+      );
+      // A file no longer shown forgets where it was scrolled.
+      shifts = new Map([...shifts].filter(([key]) => reach.has(key)));
     }
     repin();
     return true;
@@ -422,6 +445,35 @@ export const changes = (cx) => {
   };
 
   /**
+   * A trackpad or a wheel over a file's lines scrolls its code sideways (round.js sideScroll); its numbers stay, and the
+   * other files keep where they were.
+   * @param {import("gpui-kit").ScrollWheelEvent} event
+   * @param {Context} cx
+   */
+  const scrolled = (event, cx) => {
+    if (drawn === null) return;
+    const zoom = zoomOf();
+    const down = (event.local_position?.y ?? 0) / zoom + scroll.offset().y;
+    const row = drawn.rows[rowAt(drawn.tops, down)];
+    if (row?.kind !== "line") return;
+    const moved = sideDelta(
+      { x: event.delta.x / zoom, y: event.delta.y / zoom },
+      event.modifiers.shift,
+    );
+    if (moved === 0) return;
+    // Sideways: the list stays where it is.
+    cx.stop_propagation();
+    const key = fileKey(row.top, row.path);
+    const longest = reach.get(key) ?? 0;
+    const room = codeRoom(width, true);
+    const was = shownShift(shifts.get(key) ?? 0, longest, room);
+    const now = sideScroll(was, moved, longest, room);
+    if (now === was) return;
+    shifts = new Map([...shifts, [key, now]]);
+    cx.notify();
+  };
+
+  /**
    * What a click on a row does: a repository, a checkout and a file fold; a line takes a comment; a comment's ✕
    * discards it, and the rest of it opens its words to change them.
    * @param {string} key the row's
@@ -592,7 +644,15 @@ export const changes = (cx) => {
       return div().w_full().h(row.height).child(hunkHead(row.header));
     if (row.kind === "line")
       return pointed(
-        diffLine({ ...row.line, plus: `changes-plus-${row.key}` }),
+        diffLine({
+          ...row.line,
+          plus: `changes-plus-${row.key}`,
+          shift: shownShift(
+            shifts.get(fileKey(row.top, row.path)) ?? 0,
+            reach.get(fileKey(row.top, row.path)) ?? 0,
+            codeRoom(width, true),
+          ),
+        }),
         row,
       );
     if (row.kind === "comment")
@@ -1032,6 +1092,15 @@ export const changes = (cx) => {
               .track_scroll(scroll)
               .size_full()
               .on_item_click((key, cx) => clicked(key, forge.key, cx)),
+          )
+          // Over the list, so it hears a wheel before the list does, which takes the event once it scrolls at all: a
+          // sideways gesture over a line moves its file's code and stops there; any other goes on to the list.
+          .child(
+            div()
+              .id("changes-side-scroll")
+              .absolute()
+              .inset_0()
+              .on_scroll_wheel((event, cx) => scrolled(event, cx)),
           )
           .child(
             Scrollbar.vertical(LIST)

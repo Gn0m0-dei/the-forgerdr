@@ -24,6 +24,7 @@ import {
   shownForge,
   strayComments,
   summaryOf,
+  topsOf,
   withBody,
   withComment,
   withoutComments,
@@ -796,4 +797,9 @@ test("a batch of changes all inside .git, the index aside, is no change to read"
     ]),
     true,
   );
+});
+
+test("a list's rows start where the ones before them end", () => {
+  deepStrictEqual(topsOf([28, 0, 22, 22]), [0, 28, 28, 50]);
+  deepStrictEqual(topsOf([]), []);
 });

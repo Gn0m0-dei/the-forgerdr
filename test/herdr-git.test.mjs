@@ -12,16 +12,23 @@ import {
   askText,
   CHIP,
   COLUMN,
+  checkoutItem,
+  chipSpans,
   chipsBySha,
   cleanable,
   columnRows,
   commitAge,
   conflictsPrompt,
+  failureText,
   GIT_OP,
   GRAPH,
+  graphCheckoutItem,
   graphRows,
   laneStart,
   menuItems,
+  nameOrder,
+  nameText,
+  removesWorktree,
   repoOf,
   repoOptions,
   restamped,
@@ -162,6 +169,7 @@ const refs = {
     {
       ahead: 0,
       behind: 0,
+      held: false,
       merged: false,
       name: "main",
       sha: "c",
@@ -171,6 +179,7 @@ const refs = {
     {
       ahead: 0,
       behind: 0,
+      held: true,
       merged: true,
       name: "done",
       sha: "a",
@@ -212,27 +221,48 @@ const labels = (items) => items.map(({ label }) => label);
 /** @param {import("../herdr/mods/forgerdr/git-panel.js").GitMenuItem[]} items @param {string} label */
 const item = (items, label) => items.find((one) => one.label === label);
 
-test("a branch open nowhere can be switched to, rebased onto, merged and deleted", () => {
+test("a branch open nowhere can be checked out, rebased onto, merged, renamed and deleted", () => {
   const items = menuItems({ kind: TARGET.branch, name: "done" }, context());
   deepStrictEqual(labels(items), [
-    "Switch to done",
+    "Check out done",
     "Rebase main onto done",
     "Merge done into main",
     "Push done",
     "Force push done",
+    "Set upstream of done…",
     "New branch from done…",
+    "Rename done…",
     "New worktree on done",
     "Delete done",
   ]);
-  deepStrictEqual(item(items, "Switch to done")?.action, {
+  deepStrictEqual(item(items, "Check out done")?.action, {
     ask: null,
     command: {
       args: ["done"],
-      label: "Switch to done",
+      label: "Check out done",
       op: GIT_OP.switch,
       top: "/r/api",
     },
     kind: ACTION.command,
+  });
+  strictEqual(
+    item(items, "Set upstream of done…")?.action.kind === ACTION.name &&
+      item(items, "Set upstream of done…")?.action.value,
+    "",
+  );
+  deepStrictEqual(item(items, "Rename done…")?.action, {
+    kind: ACTION.name,
+    op: GIT_OP.rename,
+    subject: "done",
+    top: "/r/api",
+    value: "done",
+  });
+  deepStrictEqual(item(items, "New branch from done…")?.action, {
+    kind: ACTION.name,
+    op: GIT_OP.branch,
+    subject: "a",
+    top: "/r/api",
+    value: "",
   });
 });
 
@@ -256,6 +286,7 @@ test("a merged branch is deleted plainly; one with commits pushed nowhere is for
       {
         ahead: 2,
         behind: 0,
+        held: false,
         merged: false,
         name: "wip",
         sha: "w",
@@ -287,8 +318,28 @@ test("the acting branch is pulled in its checkout and pushed with a lease on wha
     "Push main",
     "Force push main with lease",
     "Force push main",
+    "Set upstream of main…",
+    "Unset upstream of main",
     "New branch from main…",
+    "Rename main…",
   ]);
+  deepStrictEqual(item(items, "Set upstream of main…")?.action, {
+    kind: ACTION.name,
+    op: GIT_OP.upstream,
+    subject: "main",
+    top: "/r/api",
+    value: "origin/main",
+  });
+  deepStrictEqual(item(items, "Unset upstream of main")?.action, {
+    ask: null,
+    command: {
+      args: ["main"],
+      label: "Unset upstream of main",
+      op: GIT_OP.unsetUpstream,
+      top: "/r/api",
+    },
+    kind: ACTION.command,
+  });
   const lease = item(items, "Force push main with lease");
   deepStrictEqual(lease?.action, {
     ask: { agent: null, kind: ASK.force },
@@ -313,35 +364,374 @@ test("with no origin nothing is pulled, pushed or deleted there", () => {
   );
 });
 
-test("a branch open in another checkout shows its space instead of switching to it", () => {
-  const open = {
-    ...refs,
-    local: [
-      ...refs.local,
-      {
-        ahead: 0,
-        behind: 0,
-        merged: false,
-        name: "topic",
-        sha: "t",
-        upstream: null,
-        worktree: "/r/api-topic",
-      },
-    ],
-  };
+// The forge's worktree on topic, beside the main checkout on main.
+const topic = {
+  ahead: 0,
+  behind: 0,
+  held: true,
+  merged: false,
+  name: "topic",
+  sha: "t",
+  upstream: null,
+  worktree: "/r/api-topic",
+};
+const withTopic = {
+  ...refs,
+  head: {
+    ...refs.head,
+    "/r/api-topic": { branch: "topic", conflicts: [], op: null, sha: "t" },
+  },
+  local: [...refs.local, topic],
+};
+const inTopic = { branch: "topic", top: "/r/api-topic" };
+
+test("a branch open in another worktree is checked out or deleted here by removing that worktree first, asking", () => {
   const items = menuItems(
     { kind: TARGET.branch, name: "topic" },
-    context({ refs: open }),
+    context({ refs: withTopic }),
+  );
+  deepStrictEqual(labels(items), [
+    "Check out topic, removing its worktree",
+    "Show its space",
+    "Rebase main onto topic",
+    "Merge topic into main",
+    "Push topic",
+    "Force push topic",
+    "Set upstream of topic…",
+    "New branch from topic…",
+    "Rename topic…",
+    "Remove worktree…",
+    "Delete topic, removing its worktree",
+  ]);
+  deepStrictEqual(
+    item(items, "Check out topic, removing its worktree")?.action,
+    {
+      ask: { agent: null, kind: ASK.worktree },
+      command: {
+        args: ["topic", "/r/api-topic"],
+        label: "Check out topic, removing its worktree",
+        op: GIT_OP.switch,
+        top: "/r/api",
+      },
+      kind: ACTION.command,
+    },
   );
   deepStrictEqual(item(items, "Show its space")?.action, {
     kind: ACTION.show,
     top: "/r/api-topic",
   });
+  deepStrictEqual(item(items, "Remove worktree…")?.action, {
+    kind: ACTION.remove,
+    top: "/r/api-topic",
+  });
+  deepStrictEqual(item(items, "Delete topic, removing its worktree")?.action, {
+    ask: { agent: null, kind: ASK.worktree },
+    command: {
+      args: ["topic", "/r/api-topic"],
+      label: "Delete topic, removing its worktree",
+      op: GIT_OP.delete,
+      top: "/r/api",
+    },
+    kind: ACTION.command,
+  });
+  const unpushed = {
+    ...withTopic,
+    local: [...refs.local, { ...topic, held: false }],
+  };
+  const forced = item(
+    menuItems(
+      { kind: TARGET.branch, name: "topic" },
+      context({ refs: unpushed }),
+    ),
+    "Delete topic, removing its worktree",
+  );
+  strictEqual(
+    forced?.action.kind === ACTION.command && forced.action.command.op,
+    GIT_OP.deleteForce,
+  );
+});
+
+test("from one worktree, a branch open in another is taken from it, removing it, the checkout running here", () => {
+  const two = {
+    ...withTopic,
+    head: {
+      ...withTopic.head,
+      "/r/api-other": { branch: "other", conflicts: [], op: null, sha: "o" },
+    },
+  };
+  const items = menuItems(
+    { kind: TARGET.branch, name: "topic" },
+    context({ acting: { branch: "other", top: "/r/api-other" }, refs: two }),
+  );
+  deepStrictEqual(
+    item(items, "Check out topic, removing its worktree")?.action.kind ===
+      ACTION.command &&
+      item(items, "Check out topic, removing its worktree")?.action.command,
+    {
+      args: ["topic", "/r/api-topic"],
+      label: "Check out topic, removing its worktree",
+      op: GIT_OP.switch,
+      top: "/r/api-other",
+    },
+  );
+  strictEqual(
+    labels(items).includes("Delete topic, removing its worktree"),
+    true,
+  );
+});
+
+test("the main checkout's branch is never taken from it: from a worktree, it shows that space", () => {
+  const items = menuItems(
+    { kind: TARGET.branch, name: "main" },
+    context({ acting: inTopic, refs: withTopic }),
+  );
+  deepStrictEqual(labels(items), [
+    "Show its space",
+    "Rebase topic onto main",
+    "Merge main into topic",
+    "Pull main",
+    "Push main",
+    "Force push main with lease",
+    "Force push main",
+    "Set upstream of main…",
+    "Unset upstream of main",
+    "New branch from main…",
+    "Rename main…",
+  ]);
+  deepStrictEqual(item(items, "Show its space")?.action, {
+    kind: ACTION.show,
+    top: "/r/api",
+  });
+});
+
+test("the branch of the checkout acted in is neither checked out nor deleted; its worktree can be removed", () => {
+  const items = menuItems(
+    { kind: TARGET.branch, name: "topic" },
+    context({ acting: inTopic, refs: withTopic }),
+  );
   strictEqual(
     labels(items).some(
-      (label) => label.startsWith("Switch") || label.startsWith("Delete"),
+      (label) => label.startsWith("Check out") || label.startsWith("Delete"),
     ),
     false,
+  );
+  strictEqual(labels(items).includes("Remove worktree…"), true);
+  strictEqual(
+    checkoutItem(
+      { kind: TARGET.branch, name: "topic" },
+      context({ acting: inTopic, refs: withTopic }),
+    ),
+    null,
+  );
+});
+
+test("a branch open nowhere that follows origin is pulled without checking it out, fast-forward only", () => {
+  const following = {
+    ...refs,
+    local: [
+      ...refs.local,
+      {
+        ahead: 0,
+        behind: 3,
+        held: false,
+        merged: false,
+        name: "release",
+        sha: "r",
+        upstream: "origin/release",
+        worktree: null,
+      },
+      {
+        ahead: 0,
+        behind: 0,
+        held: false,
+        merged: false,
+        name: "local-only",
+        sha: "l",
+        upstream: "main",
+        worktree: null,
+      },
+    ],
+  };
+  deepStrictEqual(
+    item(
+      menuItems(
+        { kind: TARGET.branch, name: "release" },
+        context({ refs: following }),
+      ),
+      "Pull release",
+    )?.action,
+    {
+      ask: null,
+      command: {
+        args: ["release"],
+        label: "Pull release",
+        op: GIT_OP.fastForward,
+        top: "/r/api",
+      },
+      kind: ACTION.command,
+    },
+  );
+  strictEqual(
+    labels(
+      menuItems(
+        { kind: TARGET.branch, name: "local-only" },
+        context({ refs: following }),
+      ),
+    ).includes("Pull local-only"),
+    false,
+  );
+});
+
+test("origin's branch with a local one of its name checks that one out, by the same rules", () => {
+  const remoteTopic = {
+    ...withTopic,
+    remote: [...refs.remote, { name: "origin/topic", sha: "t" }],
+  };
+  const free = menuItems(
+    { kind: TARGET.remote, name: "origin/done" },
+    context({
+      refs: {
+        ...refs,
+        remote: [...refs.remote, { name: "origin/done", sha: "a" }],
+      },
+    }),
+  );
+  deepStrictEqual(labels(free).slice(0, 1), ["Check out done"]);
+  deepStrictEqual(
+    item(free, "Check out done")?.action.kind === ACTION.command &&
+      item(free, "Check out done")?.action.command,
+    {
+      args: ["done"],
+      label: "Check out done",
+      op: GIT_OP.switch,
+      top: "/r/api",
+    },
+  );
+  deepStrictEqual(
+    labels(
+      menuItems(
+        { kind: TARGET.remote, name: "origin/topic" },
+        context({ refs: remoteTopic }),
+      ),
+    ).at(0),
+    "Check out topic, removing its worktree",
+  );
+  strictEqual(
+    labels(
+      menuItems({ kind: TARGET.remote, name: "origin/main" }, context()),
+    ).some((label) => label.startsWith("Check out")),
+    false,
+  );
+});
+
+test("a commit's row places its branch chips after the lanes, each as wide as its name, capped", () => {
+  // Two lanes: the row's padding, the lanes and the gap before the first chip.
+  const spans = chipSpans(
+    [
+      { kind: CHIP.local, name: "main", worktree: "/r/api" },
+      { kind: CHIP.remote, name: "origin/main" },
+      { kind: CHIP.local, name: "x".repeat(40), worktree: null },
+      { kind: CHIP.tag, name: "v1" },
+    ],
+    2,
+    (top) => (top === "/r/api" ? 1 : 0),
+  );
+  deepStrictEqual(
+    spans.map(({ chip, from, to }) => [chip.name, from, to]),
+    [
+      // Frame 12, 4 glyphs of 6, the open mark (4 + 6), a golem (4 + 12).
+      ["main", 40, 102],
+      ["origin/main", 108, 186],
+      ["x".repeat(40), 192, 342],
+    ],
+  );
+});
+
+test("a double click on the graph checks out the branch whose chip it lands on, else the commit", () => {
+  const withFeature = {
+    ...refs,
+    remote: [...refs.remote, { name: "origin/feature", sha: "a" }],
+  };
+  const chips = [
+    { kind: CHIP.local, name: "done", worktree: null },
+    { kind: CHIP.remote, name: "origin/feature" },
+    { kind: CHIP.tag, name: "v1" },
+  ];
+  /** @param {number} x */
+  const at = (x) =>
+    graphCheckoutItem(
+      x,
+      "a",
+      chips,
+      1,
+      () => 0,
+      context({ refs: withFeature }),
+    );
+  // One lane: the first chip starts at 6 + 14 + 6.
+  strictEqual(at(30)?.label, "Check out done");
+  strictEqual(
+    at(80)?.action.kind === ACTION.command && at(80)?.action.command.op,
+    GIT_OP.track,
+  );
+  strictEqual(at(10)?.label, "Check out this commit");
+  // A chip's edges: its start is on it, its end and the gap after it are the commit's.
+  strictEqual(at(26)?.label, "Check out done");
+  strictEqual(at(62)?.label, "Check out this commit");
+  strictEqual(at(65)?.label, "Check out this commit");
+  strictEqual(at(400)?.label, "Check out this commit");
+  deepStrictEqual(at(400)?.action, {
+    ask: null,
+    command: {
+      args: ["a"],
+      label: "Check out this commit",
+      op: GIT_OP.detach,
+      top: "/r/api",
+    },
+    kind: ACTION.command,
+  });
+  // The commit the checkout acted in is on, outside any chip: already there, nothing (no HEAD left loose).
+  strictEqual(
+    graphCheckoutItem(400, "c", [], 1, () => 0, context()),
+    null,
+  );
+  // The acting branch's chip: already there, nothing.
+  strictEqual(
+    graphCheckoutItem(
+      30,
+      "c",
+      [{ kind: CHIP.local, name: "main", worktree: "/r/api" }],
+      1,
+      () => 0,
+      context(),
+    ),
+    null,
+  );
+});
+
+test("a double click checks out what the menu would: a branch, origin's, nothing on the acting one", () => {
+  strictEqual(
+    checkoutItem({ kind: TARGET.branch, name: "done" }, context())?.label,
+    "Check out done",
+  );
+  strictEqual(
+    checkoutItem(
+      { kind: TARGET.remote, name: "origin/feature" },
+      context({
+        refs: {
+          ...refs,
+          remote: [...refs.remote, { name: "origin/feature", sha: "f" }],
+        },
+      }),
+    )?.label,
+    "Check out feature",
+  );
+  strictEqual(
+    checkoutItem({ kind: TARGET.branch, name: "main" }, context()),
+    null,
+  );
+  strictEqual(
+    checkoutItem({ kind: TARGET.stash, ref: "stash@{0}", sha: "s" }, context()),
+    null,
   );
 });
 
@@ -380,6 +770,7 @@ test("a commit is picked, reverted, reset to or named; only the hard reset asks"
     context(),
   );
   deepStrictEqual(labels(items), [
+    "Check out this commit",
     "Cherry-pick into main",
     "Revert in main",
     "Reset main here: soft",
@@ -398,10 +789,21 @@ test("a commit is picked, reverted, reset to or named; only the hard reset asks"
     kind: ASK.hard,
   });
   deepStrictEqual(item(items, "New tag here…")?.action, {
-    at: "a",
     kind: ACTION.name,
     op: GIT_OP.tag,
+    subject: "a",
     top: "/r/api",
+    value: "",
+  });
+  deepStrictEqual(item(items, "Check out this commit")?.action, {
+    ask: null,
+    command: {
+      args: ["a"],
+      label: "Check out this commit",
+      op: GIT_OP.detach,
+      top: "/r/api",
+    },
+    kind: ACTION.command,
   });
 });
 
@@ -432,6 +834,92 @@ test("rebase, merge and check out name branches in full, so a tag of the same na
   deepStrictEqual(argsOf(remote, "Check out feature"), [
     "refs/remotes/origin/feature",
   ]);
+});
+
+test("with an agent at work in the checkout, a checkout asks too, and so does taking a branch from a worktree", () => {
+  for (const [op, args] of [
+    [GIT_OP.switch, ["done"]],
+    [GIT_OP.track, ["refs/remotes/origin/feature"]],
+    [GIT_OP.detach, ["a"]],
+  ])
+    deepStrictEqual(
+      askOf({ args, label: "", op, top: "/r/api" }, "claude · main"),
+      {
+        agent: "claude · main",
+        kind: ASK.agent,
+      },
+    );
+  deepStrictEqual(
+    askOf(
+      {
+        args: ["topic", "/r/api-topic"],
+        label: "",
+        op: GIT_OP.switch,
+        top: "/r/api",
+      },
+      "claude · main",
+    ),
+    { agent: "claude · main", kind: ASK.worktree },
+  );
+  // A branch deleted with its worktree is not the checkout acted in's: its agent is not named.
+  deepStrictEqual(
+    askOf(
+      {
+        args: ["topic", "/r/api-topic"],
+        label: "",
+        op: GIT_OP.deleteForce,
+        top: "/r/api",
+      },
+      "claude · main",
+    ),
+    { agent: null, kind: ASK.worktree },
+  );
+  strictEqual(
+    askOf(
+      { args: ["done"], label: "", op: GIT_OP.switch, top: "/r/api" },
+      null,
+    ),
+    null,
+  );
+});
+
+test("what removes a worktree first is told apart, so it gets the time a whole tree takes", () => {
+  strictEqual(
+    removesWorktree({
+      args: ["topic", "/r/api-topic"],
+      label: "",
+      op: GIT_OP.switch,
+      top: "/r/api",
+    }),
+    true,
+  );
+  strictEqual(
+    removesWorktree({
+      args: ["topic", "/r/api-topic"],
+      label: "",
+      op: GIT_OP.delete,
+      top: "/r/api",
+    }),
+    true,
+  );
+  strictEqual(
+    removesWorktree({
+      args: ["topic"],
+      label: "",
+      op: GIT_OP.switch,
+      top: "/r/api",
+    }),
+    false,
+  );
+  strictEqual(
+    removesWorktree({
+      args: ["main", "b"],
+      label: "",
+      op: GIT_OP.pushLease,
+      top: "/r/api",
+    }),
+    false,
+  );
 });
 
 test("with an agent at work in the checkout, a rebase and any reset ask, naming it", () => {
@@ -725,13 +1213,13 @@ test("the column lists the local branches, origin's and the stashes, each under 
       "section:remote",
       "remote:origin/main",
       "section:stashes",
-      "stash:stash@{0}",
+      "stash:s",
     ],
   );
   const shut = columnRows(withStash, new Set([COLUMN.remote, COLUMN.local]));
   deepStrictEqual(
     shut.map(({ key }) => key),
-    ["section:local", "section:remote", "section:stashes", "stash:stash@{0}"],
+    ["section:local", "section:remote", "section:stashes", "stash:s"],
   );
   deepStrictEqual(
     shut
@@ -783,6 +1271,69 @@ test("what each question says names what is lost, and the agent at work when the
   );
   deepStrictEqual(clean.lines.slice(-2), ["done", "old"]);
   strictEqual(clean.confirm, "Delete them");
+  const moved = askText(
+    { agent: null, kind: ASK.worktree },
+    {
+      args: ["topic", "/r/api-topic"],
+      label: "Check out topic, removing its worktree",
+      op: GIT_OP.switch,
+      top: "/r/api",
+    },
+  );
+  strictEqual(moved.confirm, "Check out");
+  strictEqual(moved.lines.length, 1);
+  strictEqual(moved.lines.at(0)?.includes("/r/api-topic"), true);
+  const lost = askText(
+    { agent: null, kind: ASK.worktree },
+    {
+      args: ["topic", "/r/api-topic"],
+      label: "Delete topic, removing its worktree",
+      op: GIT_OP.deleteForce,
+      top: "/r/api",
+    },
+  );
+  strictEqual(lost.confirm, "Delete it");
+  strictEqual(
+    lost.lines.at(-1),
+    "topic has commits pushed nowhere: they are lost with it.",
+  );
+});
+
+test("a name asked makes the order of its operation, origin's prefix taken off an upstream once", () => {
+  deepStrictEqual(nameOrder(GIT_OP.branch, "abc", "fix/x"), {
+    args: ["fix/x", "abc"],
+    label: "New branch fix/x",
+  });
+  deepStrictEqual(nameOrder(GIT_OP.tag, "abc", "v1"), {
+    args: ["v1", "abc"],
+    label: "New tag v1",
+  });
+  deepStrictEqual(nameOrder(GIT_OP.rename, "old", "new"), {
+    args: ["old", "new"],
+    label: "Rename old to new",
+  });
+  deepStrictEqual(nameOrder(GIT_OP.upstream, "topic", "origin/topic"), {
+    args: ["topic", "topic"],
+    label: "Set upstream of topic to origin/topic",
+  });
+  deepStrictEqual(
+    nameOrder(GIT_OP.upstream, "topic", "origin/origin/odd").args,
+    ["topic", "origin/odd"],
+  );
+  deepStrictEqual(nameOrder(GIT_OP.upstream, "topic", "other").args, [
+    "topic",
+    "other",
+  ]);
+  strictEqual(
+    nameText(GIT_OP.branch, "abc1234def99", "/r/api").title,
+    "New branch",
+  );
+  strictEqual(
+    nameText(GIT_OP.branch, "abc1234def99", "/r/api").line,
+    "At abc1234def, in /r/api.",
+  );
+  strictEqual(nameText(GIT_OP.rename, "old", "/r/api").title, "Rename old");
+  strictEqual(nameText(GIT_OP.upstream, "topic", "/r/api").confirm, "Set");
 });
 
 test("an order left long ago is not run: an app that quit or a mod that reloaded meanwhile leaves it stale", () => {
@@ -846,4 +1397,64 @@ test("the column keeps the width it was left at, leaving each side its least; it
   strictEqual(splitWidth(1100, 1200), 1200 - SPLIT.grip - SPLIT.graphLeast);
   // Before the panel is measured: as asked.
   strictEqual(splitWidth(420, 0), 420);
+});
+
+test("a failed operation is told as what could not be done, git's reason without its prefixes, and the files apart", () => {
+  const refused = failureText(
+    { label: "Check out main", op: GIT_OP.switch },
+    [
+      "error: Your local changes to the following files would be overwritten by checkout:",
+      "\tCHANGELOG.md",
+      "\tbin/forge-git.sh",
+      "Please commit your changes or stash them before you switch branches.",
+      "Aborting",
+    ].join("\n"),
+  );
+  strictEqual(refused.title, "Can't check out main");
+  deepStrictEqual(refused.lines, [
+    {
+      file: false,
+      text: "Your local changes to the following files would be overwritten by checkout:",
+    },
+    { file: true, text: "CHANGELOG.md" },
+    { file: true, text: "bin/forge-git.sh" },
+    {
+      file: false,
+      text: "Please commit your changes or stash them before you switch branches.",
+    },
+  ]);
+  strictEqual(
+    failureText({ label: "New branch fix/x", op: GIT_OP.branch }, "fatal: x")
+      .title,
+    "Can't make a new branch fix/x",
+  );
+  // A pull of branches that went apart: git's hints, empty ones too, and its warning, without their prefixes.
+  deepStrictEqual(
+    failureText(
+      { label: "Pull main", op: GIT_OP.pull },
+      [
+        "warning: you are about to pull",
+        "hint: You have divergent branches and need to specify how to reconcile them.",
+        "hint:",
+        "hint:   git config pull.rebase false  # merge",
+        "fatal: Need to specify how to reconcile divergent branches.",
+      ].join("\n"),
+    ).lines.map(({ text }) => text),
+    [
+      "you are about to pull",
+      "You have divergent branches and need to specify how to reconcile them.",
+      "git config pull.rebase false  # merge",
+      "Need to specify how to reconcile divergent branches.",
+    ],
+  );
+  deepStrictEqual(
+    failureText(
+      { label: "Delete topic, removing its worktree", op: GIT_OP.delete },
+      "forgerdr: /r/t has uncommitted work\nforgerdr: /r/t stays, and so does topic",
+    ).lines,
+    [
+      { file: false, text: "/r/t has uncommitted work" },
+      { file: false, text: "/r/t stays, and so does topic" },
+    ],
+  );
 });

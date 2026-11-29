@@ -727,15 +727,11 @@ export const rowPart = (row, fromEnd, down) => {
  */
 export const layoutRows = (rows) => {
   const heights = rows.map((row) => row.height);
-  let top = 0;
   let under = { checkout: -1, file: -1, repo: -1 };
   return {
     byKey: new Map(rows.map((row) => [row.key, row])),
     heights,
-    tops: heights.map((height) => {
-      top += height;
-      return top - height;
-    }),
+    tops: topsOf(heights),
     under: rows.map((row, index) => {
       if (row.kind === "repo") under = { checkout: -1, file: -1, repo: index };
       else if (row.kind === "checkout")
@@ -744,6 +740,18 @@ export const layoutRows = (rows) => {
       return under;
     }),
   };
+};
+
+/**
+ * Where each row of a list starts, in layout px, from the rows' heights.
+ * @param {number[]} heights
+ */
+export const topsOf = (heights) => {
+  let top = 0;
+  return heights.map((height) => {
+    top += height;
+    return top - height;
+  });
 };
 
 /**

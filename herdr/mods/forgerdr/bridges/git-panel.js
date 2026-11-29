@@ -4,7 +4,7 @@
 // graph and a commit's diff, read by the panel; the orders the menu and the dialog leave, which the panel runs one at a
 // time, and what came of the last one; the repository picked by hand in each space.
 import { exec, setShared, shared, spaces, watchFolder, window } from "herdr";
-import { restamped, splitOrders } from "../git-panel.js";
+import { removesWorktree, restamped, splitOrders } from "../git-panel.js";
 import { withPick } from "../ide.js";
 import { ROOT } from "../name.js";
 
@@ -15,12 +15,14 @@ import { ROOT } from "../name.js";
 /** @typedef {import("../git-panel.js").RepoRefs} RepoRefs */
 
 const SCRIPT = `${ROOT}/bin/forge-git.sh`;
-// What talks to origin waits on the network; a graph batch walks a big history.
+// What talks to origin waits on the network; a graph batch walks a big history; a worktree removed to take its branch
+// deletes a whole tree, as the forge's Remove worktree does (exec's most).
 // The background fetch gives up sooner: nobody waits on it.
 const TIMEOUT = Object.freeze({
   background: 60_000,
   network: 120_000,
   read: 60_000,
+  tree: 600_000,
 });
 // forge-git.sh's exit when origin asked for credentials nobody can type there.
 const NEEDS_CREDENTIALS = 3;
@@ -238,11 +240,12 @@ export const publishResult = (result) => setShared(KEY.result, result);
  * @param {GitOrder} order
  * @returns {Promise<GitResult>}
  */
-export const runOrder = async ({ args, id, label, op, top }) => {
+export const runOrder = async (order) => {
+  const { args, id, label, op, top } = order;
   const argv = ["run", top, op, ...args];
   try {
     const result = await exec("bash", [SCRIPT, ...argv], {
-      timeout: TIMEOUT.network,
+      timeout: removesWorktree(order) ? TIMEOUT.tree : TIMEOUT.network,
     });
     return {
       id,
