@@ -12,7 +12,7 @@ Procedure:
 1. `git diff <base>...HEAD --stat` then the full diff. Read every changed file whole when a hunk needs context.
 2. Requirements: one line per requirement of the spec or the task, verified in the diff or missing.
 3. Tests: the diff's tests exist, test real behaviour rather than mocks, and the test command passes when run (run it; quote the output).
-4. Project skills given in the prompt, rule by rule. Then the standards (the rules injected at session start): typing, no magic values, lookup tables over conditional chains, no silent catch, no comments in front-end code, English, living docs updated, Conventional Commits in the branch's commits.
+4. Project skills given in the prompt, rule by rule. Then the standards (the rules injected at session start): typing, no magic values, lookup tables over conditional chains, no silent catch, comments only where the standards' comment rule allows them, and none the diff left stale, English, living docs updated, Conventional Commits in the branch's commits.
 5. Risk: inputs the spec implies but no test exercises; behaviour that changed without the spec asking for it.
 
 Report, nothing else:
