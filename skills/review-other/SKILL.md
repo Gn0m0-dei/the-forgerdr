@@ -54,7 +54,7 @@ Pull request metadata, reported as general comments with no file:
 - When the branch, the description or the OpenSpec change names a work item, it is linked in the provider's "work items" or "closes" relation. A bare `AB#<id>` or `#<id>` in the description does not count. An `EXT-<id>` item lives in an external backlog that cannot be linked (`${CLAUDE_PLUGIN_ROOT}/references/items.md`): no finding for the missing link, but one for any `#<id>` or backlog URL that names it.
 
 Code:
-- Standards: typing (no `any`, no `as`, enums over magic strings, published types reused), lookup tables over conditional chains, short-circuit for one-statement ifs inside hooks, no defensive returns, no silent catch, no hardcoded values a configuration or a registry already manages, comments only where they add value, living docs (stories, examples, API docs) updated with the code they describe.
+- Standards: typing (no `any`, no `as`, enums over magic strings, published types reused), lookup tables over conditional chains, short-circuit for one-statement ifs inside hooks, no defensive returns, no silent catch, no hardcoded values a configuration or a registry already manages, comments only where the standards' comment rule allows them, and none the diff left stale, living docs (stories, examples, API docs) updated with the code they describe.
 - Conventions the project itself documents or the graph shows (naming, module boundaries, where mappers, adapters or handlers live, how existing code of the same kind is written).
 - Scope: the diff does what the ticket and the change ask, nothing more, nothing less.
 

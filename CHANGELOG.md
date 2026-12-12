@@ -6,6 +6,10 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Changed
+
+- The comment rule is now one rule in the standards: comments only where they are needed, and always current. A comment says what the code cannot, never repeats it, is never commented-out code nor a second copy of something kept elsewhere, and is updated or removed in the same edit as the code it describes. Comments a tool reads, directives, license headers, a script's `Usage:` header and the `forge:` mark stay outside it. Both reviewers check it in the same words, and the reviewer no longer speaks of front-end code only.
+
 ## [0.43.0] - 2026-11-29
 
 ### Added
