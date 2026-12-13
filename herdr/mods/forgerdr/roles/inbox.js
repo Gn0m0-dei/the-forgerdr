@@ -2,18 +2,18 @@
 // mark, a card each (inbox.js), the oldest first, so one that comes goes under the rest: a tool's permission, a
 // question, one of forgerdr's gates, a plan, or an agent waiting in its pane. Each card shows the gnome and the name of
 // the forge it comes from, then the branch and the session. A click opens a card (while a stamp shows, once it goes):
-// Allow once and Deny with reason for a permission; the options, an answer of one's own and Answer (Stamp on a gate)
-// for a question; the plan, the mode its session takes after it, Approve and Revise for a plan; Discuss on every
-// request, which has its session talk it over with the human in its pane before it decides and goes there, the card
-// gone with no stamp; and Go to session on every card (Go to its pane on an agent waiting there), which goes to the
-// agent's pane and leaves the card open. Everything is a click; the text field alone takes Enter. An answer goes
-// through bin/forge-inbox.sh to the hook that waits on it (hooks/inbox.sh); the pane's own dialog stays open meanwhile,
-// whichever answers first wins, and a card answered in the pane goes. An answer stamps its card with the gnomemark
-// (design 05b, after the mark), gold for a yes and red for a no, over what showed of the card when it was clicked: it
-// comes down with a thump and the stamp's sound, stays a moment and slides off right with the card; with the motion
-// off the card just goes, to the same sound. The open card's ✕, on a request, takes it out with no answer, for one
-// answered elsewhere that stayed: its pane's own dialog still asks it. Anything running as the user could write an
-// answer too, as it could type in a pane: the foot says so.
+// Allow once and Deny with reason for a permission; each question's options and its Other row, which opens a field
+// under it for an answer of one's own, and Answer (Stamp on a gate) for a question; the plan, the mode its session
+// takes after it, Approve and Revise for a plan; Discuss on every request, which has its session talk it over with the
+// human in its pane before it decides and goes there, the card gone with no stamp; and Go to session on every card (Go
+// to its pane on an agent waiting there), which goes to the agent's pane and leaves the card open. Everything is a
+// click; the text field alone takes Enter. An answer goes through bin/forge-inbox.sh to the hook that waits on it
+// (hooks/inbox.sh); the pane's own dialog stays open meanwhile, whichever answers first wins, and a card answered in
+// the pane goes. An answer stamps its card with the gnomemark (design 05b, after the mark), gold for a yes and red for
+// a no, over what showed of the card when it was clicked: it comes down with a thump and the stamp's sound, stays a
+// moment and slides off right with the card; with the motion off the card just goes, to the same sound. The open card's
+// ✕, on a request, takes it out with no answer, for one answered elsewhere that stayed: its pane's own dialog still
+// asks it. Anything running as the user could write an answer too, as it could type in a pane: the foot says so.
 import { h_flex, Input, InputState, v_flex } from "gpui-base";
 import { div } from "gpui-kit";
 import { checking, panes, run, spaces } from "herdr";
@@ -39,6 +39,8 @@ import {
   armed,
   armingIn,
   cardsOf,
+  chooseOther,
+  choosePick,
   countsOf,
   denyAnswer,
   discussAnswer,
@@ -55,7 +57,6 @@ import {
   originOf,
   PLAN_MODE,
   permissionAnswer,
-  pickOption,
   planAnswer,
   questionAnswer,
   questionsOf,
@@ -91,6 +92,7 @@ import { motionOn, NONE, tokens, withAlpha } from "../kit/tokens.js";
 /** @typedef {import("gpui-kit").Context} Context */
 /** @typedef {import("gpui-kit").NativeElement} NativeElement */
 /** @typedef {import("gpui-kit").MouseButtonEvent} MouseButtonEvent */
+/** @typedef {import("../inbox.js").Choices} Choices */
 /** @typedef {import("../inbox.js").InboxAnswer} InboxAnswer */
 /** @typedef {import("../inbox.js").InboxCard} InboxCard */
 /** @typedef {import("../inbox.js").InboxFilter} InboxFilter */
@@ -98,8 +100,6 @@ import { motionOn, NONE, tokens, withAlpha } from "../kit/tokens.js";
 /** @typedef {import("../inbox.js").InboxRequest} InboxRequest */
 /** @typedef {import("../inbox.js").Mark} Mark */
 /** @typedef {import("../inbox.js").Opened} Opened */
-/** @typedef {import("../inbox.js").OtherAnswers} OtherAnswers */
-/** @typedef {import("../inbox.js").Picks} Picks */
 /** @typedef {import("../inbox.js").PlanMode} PlanMode */
 /** @typedef {import("../inbox.js").ToSession} ToSession */
 /** @typedef {import("../inbox.js").WindowBox} WindowBox */
@@ -194,7 +194,8 @@ const FILTER_LABEL = Object.freeze({
 
 /**
  * What the text field under a card is for, so the words go where the human means them: a deny's reason or a plan sent
- * back is sent with it, in the failed colour; an answer of one's own is kept for the question, to answer with.
+ * back is sent with it, in the failed colour; an answer of one's own is kept for the question whose Other row opened
+ * it, to answer with.
  * @typedef {object} FieldPurpose
  * @property {string} label
  * @property {string} send its button
@@ -257,14 +258,13 @@ export const inbox = (cx) => {
   let selected = "";
   /** @type {Opened} the card shown open, and since when: an approval counts only on it, once it has shown a moment */
   let opened = { at: 0, id: "" };
-  // The card whose text field is open, if any.
+  // The card whose text field is open, if any, and on a question or a gate the question it answers.
   let typing = "";
+  let typedQuestion = 0;
   // What went wrong with an answer, and the card it was for: it goes with the card.
   let failed = { id: "", text: "" };
-  /** @type {Record<string, Picks>} by card */
-  const picks = {};
-  /** @type {Record<string, OtherAnswers>} by card */
-  const others = {};
+  /** @type {Record<string, Choices>} by card */
+  const chosen = {};
   /** @type {Record<string, PlanMode>} by card */
   const modes = {};
   /** @type {Map<string, number>} cards answered here, and when: gone at once, before their hook takes their request */
@@ -301,7 +301,7 @@ export const inbox = (cx) => {
         // A card under its stamp keeps what it shows until the stamp is gone.
         const gone = (/** @type {string} */ id) =>
           !ids.has(id) && !marks.has(id);
-        for (const store of [picks, others, modes])
+        for (const store of [chosen, modes])
           for (const id of Object.keys(store)) if (gone(id)) delete store[id];
         for (const id of heights.keys()) if (gone(id)) heights.delete(id);
         if (failed.id !== "" && gone(failed.id)) failed = { id: "", text: "" };
@@ -409,10 +409,10 @@ export const inbox = (cx) => {
     cx.notify();
   };
 
-  /** @param {InboxCard} card @param {Context} cx */
-  const startTyping = (card, cx) => {
+  /** @param {InboxCard} card @param {string} words what the field starts with @param {Context} cx */
+  const startTyping = (card, words, cx) => {
     typing = card.id;
-    typed.set_value("");
+    typed.set_value(words);
     typed.focus();
     cx.notify();
   };
@@ -556,37 +556,54 @@ export const inbox = (cx) => {
     cx.notify();
   };
 
-  /** @param {InboxCard} card */
-  const answersFor = (card) =>
-    card.request === null
-      ? null
-      : answersOf(
-          questionsOf(card.request),
-          picks[card.id] ?? {},
-          others[card.id] ?? {},
-        );
+  /** @param {InboxCard} card @returns {Choices} */
+  const choicesOf = (card) => chosen[card.id] ?? { others: {}, picks: {} };
 
-  /** The first question of a card no option or text answers yet, else its last. @param {InboxCard} card */
-  const openQuestion = (card) => {
-    const questions = card.request === null ? [] : questionsOf(card.request);
-    const index = questions.findIndex(
-      (_question, at) =>
-        (picks[card.id]?.[at] ?? []).length === 0 &&
-        (others[card.id]?.[at] ?? "") === "",
-    );
-    return index === -1 ? Math.max(0, questions.length - 1) : index;
+  /**
+   * Whether the field open is the one of a card's question's Other.
+   * @param {InboxCard} card
+   * @param {number} question
+   */
+  const typingIn = (card, question) =>
+    typing === card.id && typedQuestion === question;
+
+  /** @param {InboxCard} card */
+  const answersFor = (card) => {
+    const { others, picks } = choicesOf(card);
+    return card.request === null
+      ? null
+      : answersOf(questionsOf(card.request), picks, others);
   };
 
   /** @param {InboxCard} card @param {number} question @param {number} option @param {Context} cx */
   const pick = (card, question, option, cx) => {
-    const questions = questionsOf(card.request);
-    picks[card.id] = pickOption(
-      questions,
-      picks[card.id] ?? {},
+    chosen[card.id] = choosePick(
+      questionsOf(card.request),
+      choicesOf(card),
       question,
       option,
     );
+    if (typingIn(card, question)) stopTyping(cx);
     cx.notify();
+  };
+
+  /**
+   * Opens the field of a question's Other with the answer kept for it; open already, it keeps what is typed there.
+   * Open on another question of the card, what is typed there is kept as that question's answer first.
+   * @param {InboxCard} card
+   * @param {number} question
+   * @param {Context} cx
+   */
+  const startOther = (card, question, cx) => {
+    if (typingIn(card, question)) return;
+    if (typing === card.id && !FIELD[card.kind].refusal)
+      chosen[card.id] = chooseOther(
+        choicesOf(card),
+        typedQuestion,
+        typed.value(),
+      );
+    typedQuestion = question;
+    startTyping(card, choicesOf(card).others[question] ?? "", cx);
   };
 
   /** @param {InboxCard} card */
@@ -668,10 +685,11 @@ export const inbox = (cx) => {
       send(card, denyAnswer(typed.value()), top, cx);
       return;
     }
-    others[card.id] = {
-      ...others[card.id],
-      [openQuestion(card)]: typed.value(),
-    };
+    chosen[card.id] = chooseOther(
+      choicesOf(card),
+      typedQuestion,
+      typed.value(),
+    );
     stopTyping(cx);
   };
   typed.on("submit", (_event, cx) => submitTyped(null, cx));
@@ -962,24 +980,58 @@ export const inbox = (cx) => {
                 KEY_BUTTON.secondary,
                 "Deny with reason",
                 `inbox-deny-${each.id}`,
-                (cx) => startTyping(each, cx),
+                (cx) => startTyping(each, "", cx),
               ),
             ],
           ),
         );
     };
 
-    /** A question's or a gate's body: each question with its options, and an answer of one's own. @param {InboxCard} each */
+    /**
+     * A question's or a gate's body: each question with its options and its Other row, the text field under that row
+     * while it is open, then the card's buttons, which the field takes the place of meanwhile.
+     * @param {InboxCard} each
+     */
     const questionBody = (each) => {
       const questions = questionsOf(each.request);
       const ready = answersFor(each) !== null;
       const gate = each.kind === INBOX_KIND.gate;
+      const { others, picks } = choicesOf(each);
+      /**
+       * @param {string} label
+       * @param {string} description
+       * @param {boolean} lit
+       * @param {string} id
+       * @param {(cx: Context) => void} action
+       */
+      const answerRow = (label, description, lit, id, action) =>
+        control(
+          h_flex()
+            .items_start()
+            .gap(10)
+            .p(8)
+            .border(2)
+            .border_color(lit ? k.needs : k.line)
+            .bg(lit ? k.bg2 : NONE)
+            .child(
+              v_flex()
+                .flex_1()
+                .min_w(0)
+                .gap(2)
+                .child(wrapped(label, "mono", 13, k.fg))
+                .when(description !== "", (el) =>
+                  el.child(wrapped(description, "ui", 11, k.muted)),
+                ),
+            ),
+          id,
+          action,
+        );
       return v_flex()
         .gap(12)
         .children(
           questions.map((question, at) => {
-            const picked = picks[each.id]?.[at] ?? [];
-            const own = others[each.id]?.[at] ?? "";
+            const picked = picks[at] ?? [];
+            const own = others[at] ?? "";
             const preview = question.options.find(
               (option) =>
                 picked.includes(option.label) && (option.preview ?? "") !== "",
@@ -989,40 +1041,27 @@ export const inbox = (cx) => {
               .child(wrapped(visible(question.question), "ui", 14, k.fg))
               .children(
                 question.options.map((option, index) =>
-                  control(
-                    h_flex()
-                      .items_start()
-                      .gap(10)
-                      .p(8)
-                      .border(2)
-                      .border_color(
-                        picked.includes(option.label) ? k.needs : k.line,
-                      )
-                      .bg(picked.includes(option.label) ? k.bg2 : NONE)
-                      .child(
-                        v_flex()
-                          .flex_1()
-                          .min_w(0)
-                          .gap(2)
-                          .child(
-                            wrapped(visible(option.label), "mono", 13, k.fg),
-                          )
-                          .when((option.description ?? "") !== "", (el) =>
-                            el.child(
-                              wrapped(
-                                visible(option.description ?? ""),
-                                "ui",
-                                11,
-                                k.muted,
-                              ),
-                            ),
-                          ),
-                      ),
+                  answerRow(
+                    visible(option.label),
+                    visible(option.description ?? ""),
+                    picked.includes(option.label),
                     `inbox-option-${each.id}-${at}-${index}`,
                     (cx) => pick(each, at, index, cx),
                   ),
                 ),
               )
+              .when(approvable(each), (el) =>
+                el.child(
+                  answerRow(
+                    own === "" ? "Other…" : `Other: ${visible(own)}`,
+                    "",
+                    own !== "",
+                    `inbox-other-${each.id}-${at}`,
+                    (cx) => startOther(each, at, cx),
+                  ),
+                ),
+              )
+              .when(typingIn(each, at), (el) => el.child(field(each)))
               .when(preview !== undefined, (el) =>
                 el.child(
                   div()
@@ -1032,30 +1071,23 @@ export const inbox = (cx) => {
                     .border_color(k.line)
                     .child(wrapped(visible(preview ?? ""), "mono", 12, k.fg)),
                 ),
-              )
-              .when(own !== "", (el) =>
-                el.child(wrapped(`Your own answer: ${own}`, "ui", 12, k.needs)),
               );
           }),
         )
-        .child(
-          actions(
-            each,
-            [
-              answerButton(
-                gate ? KEY_BUTTON.stamp : KEY_BUTTON.primary,
-                gate ? "Stamp" : "Answer",
-                `inbox-answer-${each.id}`,
-                (cx) => approve(each, cx),
-              ).opacity(ready && armedNow(each) ? 1 : FAINT),
-              button(
-                KEY_BUTTON.secondary,
-                "Other…",
-                `inbox-other-${each.id}`,
-                (cx) => startTyping(each, cx),
-              ),
-            ],
-            [],
+        .when(typing !== each.id, (el) =>
+          el.child(
+            actions(
+              each,
+              [
+                answerButton(
+                  gate ? KEY_BUTTON.stamp : KEY_BUTTON.primary,
+                  gate ? "Stamp" : "Answer",
+                  `inbox-answer-${each.id}`,
+                  (cx) => approve(each, cx),
+                ).opacity(ready && armedNow(each) ? 1 : FAINT),
+              ],
+              [],
+            ),
           ),
         );
     };
@@ -1113,7 +1145,7 @@ export const inbox = (cx) => {
                 KEY_BUTTON.secondary,
                 "Revise",
                 `inbox-revise-${each.id}`,
-                (cx) => startTyping(each, cx),
+                (cx) => startTyping(each, "", cx),
               ),
             ],
           ),
