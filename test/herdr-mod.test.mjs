@@ -55,6 +55,7 @@ import {
   cardsOf,
   countsOf,
   denyAnswer,
+  discussAnswer,
   FILTER,
   FILTER_ORDER,
   headingOf,
@@ -74,9 +75,12 @@ import {
   quietNow,
   reviewAskOf,
   reviewTabOf,
+  sessionButtonsOf,
   shownIn,
+  stampsCard,
   stampTop,
   summaryOf,
+  TO_SESSION,
   viewTabOf,
   waitedFor,
 } from "../herdr/mods/forgerdr/inbox.js";
@@ -2835,6 +2839,45 @@ test("each answer is one its request takes, as hooks/inbox.sh checks it", () => 
     behavior: "allow",
     mode: "default",
   });
+  deepStrictEqual(discussAnswer(), { behavior: "discuss" });
+});
+
+test("Discuss answers a card with no stamp: its session talks it over in its pane", () => {
+  strictEqual(stampsCard(discussAnswer()), false);
+  strictEqual(stampsCard(permissionAnswer()), true);
+  strictEqual(stampsCard(denyAnswer("")), true);
+  strictEqual(stampsCard(planAnswer(PLAN_MODE.auto)), true);
+});
+
+test("every card goes to its session, and one with a request can be discussed there", () => {
+  const live = [{ address: "t5", state: "live", status: "blocked" }];
+  const asked = (kind, toolName, toolInput) =>
+    cardsOf([inboxRequest("x", kind, 1, toolName, toolInput)], live)[0];
+  const discussed = [
+    { label: "Discuss", to: TO_SESSION.discuss },
+    { label: "Go to session", to: TO_SESSION.go },
+  ];
+  deepStrictEqual(
+    sessionButtonsOf(asked("permission", "Bash", { command: "ls" })),
+    discussed,
+  );
+  deepStrictEqual(
+    sessionButtonsOf(
+      asked("question", "AskUserQuestion", { questions: [zoomQuestion] }),
+    ),
+    discussed,
+  );
+  deepStrictEqual(
+    sessionButtonsOf(asked("gate", "AskUserQuestion", { questions: [] })),
+    discussed,
+  );
+  deepStrictEqual(
+    sessionButtonsOf(asked("plan", "ExitPlanMode", { plan: "# Plan" })),
+    discussed,
+  );
+  deepStrictEqual(sessionButtonsOf(cardsOf([], live)[0]), [
+    { label: "Go to its pane", to: TO_SESSION.go },
+  ]);
 });
 
 test("how long a card has waited: minutes and seconds, then hours", () => {

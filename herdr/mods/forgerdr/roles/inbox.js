@@ -3,15 +3,17 @@
 // question, one of forgerdr's gates, a plan, or an agent waiting in its pane. Each card shows the gnome and the name of
 // the forge it comes from, then the branch and the session. A click opens a card (while a stamp shows, once it goes):
 // Allow once and Deny with reason for a permission; the options, an answer of one's own and Answer (Stamp on a gate)
-// for a question; the plan, the mode its session takes after it, Approve and Revise for a plan; and Discuss on every
-// card, which goes to the agent's pane and leaves the card open. Everything is a click; the text field alone takes
-// Enter. An answer goes through bin/forge-inbox.sh to the hook that waits on it (hooks/inbox.sh); the pane's own dialog
-// stays open meanwhile, whichever answers first wins, and a card answered in the pane goes. An answer stamps its card
-// with the gnomemark (design 05b, after the mark), gold for a yes and red for a no, over what showed of the card when
-// it was clicked: it comes down with a thump and the stamp's sound, stays a moment and slides off right with the card;
-// with the motion off the card just goes, to the same sound. The open card's ✕, on a request, takes it out with no
-// answer, for one answered elsewhere that stayed: its pane's own dialog still asks it. Anything running as the user
-// could write an answer too, as it could type in a pane: the foot says so.
+// for a question; the plan, the mode its session takes after it, Approve and Revise for a plan; Discuss on every
+// request, which has its session talk it over with the human in its pane before it decides and goes there, the card
+// gone with no stamp; and Go to session on every card (Go to its pane on an agent waiting there), which goes to the
+// agent's pane and leaves the card open. Everything is a click; the text field alone takes Enter. An answer goes
+// through bin/forge-inbox.sh to the hook that waits on it (hooks/inbox.sh); the pane's own dialog stays open meanwhile,
+// whichever answers first wins, and a card answered in the pane goes. An answer stamps its card with the gnomemark
+// (design 05b, after the mark), gold for a yes and red for a no, over what showed of the card when it was clicked: it
+// comes down with a thump and the stamp's sound, stays a moment and slides off right with the card; with the motion
+// off the card just goes, to the same sound. The open card's ✕, on a request, takes it out with no answer, for one
+// answered elsewhere that stayed: its pane's own dialog still asks it. Anything running as the user could write an
+// answer too, as it could type in a pane: the foot says so.
 import { h_flex, Input, InputState, v_flex } from "gpui-base";
 import { div } from "gpui-kit";
 import { checking, panes, run, spaces } from "herdr";
@@ -39,6 +41,7 @@ import {
   cardsOf,
   countsOf,
   denyAnswer,
+  discussAnswer,
   FILTER,
   FILTER_ORDER,
   headingOf,
@@ -59,9 +62,12 @@ import {
   quietAfter,
   quietNow,
   reviewAskOf,
+  sessionButtonsOf,
   shownIn,
+  stampsCard,
   stampTop,
   summaryOf,
+  TO_SESSION,
   viewTabOf,
   visible,
   waitedFor,
@@ -95,6 +101,7 @@ import { motionOn, NONE, tokens, withAlpha } from "../kit/tokens.js";
 /** @typedef {import("../inbox.js").OtherAnswers} OtherAnswers */
 /** @typedef {import("../inbox.js").Picks} Picks */
 /** @typedef {import("../inbox.js").PlanMode} PlanMode */
+/** @typedef {import("../inbox.js").ToSession} ToSession */
 /** @typedef {import("../inbox.js").WindowBox} WindowBox */
 /** @typedef {import("../kit/buttons.js").KeyButtonKind} KeyButtonKind */
 /** @typedef {import("../kit/sprites.js").IconName} IconName */
@@ -260,8 +267,6 @@ export const inbox = (cx) => {
   const others = {};
   /** @type {Record<string, PlanMode>} by card */
   const modes = {};
-  /** @type {Set<string>} cards being discussed in their panes */
-  const discussing = new Set();
   /** @type {Map<string, number>} cards answered here, and when: gone at once, before their hook takes their request */
   const answered = new Map();
   /** @type {Set<string>} requests taken out with their ✕: gone at once, before the inbox is read again without them */
@@ -298,7 +303,6 @@ export const inbox = (cx) => {
           !ids.has(id) && !marks.has(id);
         for (const store of [picks, others, modes])
           for (const id of Object.keys(store)) if (gone(id)) delete store[id];
-        for (const id of discussing) if (gone(id)) discussing.delete(id);
         for (const id of heights.keys()) if (gone(id)) heights.delete(id);
         if (failed.id !== "" && gone(failed.id)) failed = { id: "", text: "" };
         pin();
@@ -508,7 +512,8 @@ export const inbox = (cx) => {
     const words = typing === card.id ? typed.value() : null;
     typing = "";
     typed.set_value("");
-    stampCard(card, markOf(card, answer), words, top, cx);
+    if (stampsCard(answer))
+      stampCard(card, markOf(card, answer), words, top, cx);
     // After the stamp is noted: a card it holds shut above is no card shown open, so its hold's end arms it afresh.
     pin();
     cx.spawn(async (task) => {
@@ -584,20 +589,36 @@ export const inbox = (cx) => {
     cx.notify();
   };
 
-  /** @param {InboxCard} card @param {Context} cx */
-  const discuss = (card, cx) => {
-    discussing.add(card.id);
+  /** @param {InboxCard} card */
+  const goToSession = (card) => {
     // agent.focus reaches an agent's pane, or brings up one that has none, such as a subagent's.
     run("agent.focus", { terminal: card.terminal });
-    cx.notify();
   };
+
+  /**
+   * Discuss, once its card is armed: its request is answered so its session asks what the human wants to talk over
+   * (hooks/inbox.sh), and the inbox goes to its pane.
+   * @param {InboxCard} card
+   * @param {Context} cx
+   */
+  const discuss = (card, cx) => {
+    if (!clickCounts(card)) return;
+    send(card, discussAnswer(), null, cx);
+    goToSession(card);
+  };
+
+  /** @type {Readonly<Record<ToSession, (card: InboxCard, cx: Context) => void>>} */
+  const TO_SESSION_ACTION = Object.freeze({
+    discuss,
+    go: goToSession,
+  });
 
   // The tab of the view that answers; a session whose view's tab is not known, or is gone, goes to its pane.
   /** @param {InboxCard} card @param {Context} cx */
   const openReview = (card, cx) => {
     const tab = viewTabOf(card.terminal, readTerminals());
     if (!spaces().some((space) => space.tabs.some((one) => one.id === tab))) {
-      discuss(card, cx);
+      goToSession(card);
       return;
     }
     run("tab.select", { id: tab });
@@ -699,14 +720,31 @@ export const inbox = (cx) => {
           action(cx);
         });
 
-    /** @param {InboxCard} each */
-    const discussButton = (each) =>
-      button(
-        KEY_BUTTON.secondary,
-        "Discuss",
-        `inbox-discuss-${each.id}`,
-        (cx) => discuss(each, cx),
+    /**
+     * The buttons that take the human to a card's session (inbox.js sessionButtonsOf); Discuss, which answers, lights
+     * up once its card is armed.
+     * @param {InboxCard} each
+     * @param {KeyButtonKind} kind
+     */
+    const sessionButtons = (each, kind) =>
+      sessionButtonsOf(each).map(({ label, to }) =>
+        button(kind, label, `inbox-${to}-${each.id}`, (cx) =>
+          TO_SESSION_ACTION[to](each, cx),
+        ).opacity(to === TO_SESSION.discuss && !armedNow(each) ? FAINT : 1),
       );
+
+    /**
+     * A card's row of buttons: what answers it first, then on the right the buttons to its session, kept together; a
+     * row too wide for the card goes on to the next line, those still on the right.
+     * @param {NativeElement[]} answering
+     * @param {NativeElement[]} toSession
+     */
+    const buttonRow = (answering, toSession) =>
+      h_flex()
+        .flex_wrap()
+        .gap(8)
+        .children(answering)
+        .child(h_flex().flex_none().ml_auto().gap(8).children(toSession));
 
     /** @param {InboxFilter} each */
     const filterTab = (each) =>
@@ -855,7 +893,7 @@ export const inbox = (cx) => {
 
     /**
      * A card's buttons, or its text field while one is typed. What approves or answers shows only on a card listed
-     * whole; a refusal and Discuss always do.
+     * whole; a refusal, Discuss and Go to session always do.
      * @param {InboxCard} each
      * @param {NativeElement[]} approving
      * @param {NativeElement[]} refusing
@@ -870,8 +908,8 @@ export const inbox = (cx) => {
           el.child(
             wrapped(
               refusing.length > 0
-                ? "Too long to show whole here: deny it, or see it in its pane with Discuss."
-                : "Too long to show whole here: answer it in its pane, with Discuss.",
+                ? "Too long to show whole here: deny it, or see it in its pane with Go to session."
+                : "Too long to show whole here: answer it in its pane, with Go to session.",
               "ui",
               12,
               k.needs,
@@ -879,12 +917,10 @@ export const inbox = (cx) => {
           ),
         )
         .child(
-          h_flex()
-            .gap(8)
-            .children(approvable(each) ? approving : [])
-            .children(refusing)
-            .child(div().flex_1())
-            .child(discussButton(each)),
+          buttonRow(
+            [...(approvable(each) ? approving : []), ...refusing],
+            sessionButtons(each, KEY_BUTTON.secondary),
+          ),
         );
     };
 
@@ -1096,16 +1132,7 @@ export const inbox = (cx) => {
             k.muted,
           ),
         )
-        .child(
-          h_flex().child(
-            button(
-              KEY_BUTTON.primary,
-              "Go to its pane",
-              `inbox-go-${each.id}`,
-              (cx) => discuss(each, cx),
-            ),
-          ),
-        );
+        .child(h_flex().children(sessionButtons(each, KEY_BUTTON.primary)));
 
     // A review session's picks and comment gate, and a security session's fix question, are answered in its view,
     // where the findings and the drafts are: the card takes the human there.
@@ -1122,13 +1149,16 @@ export const inbox = (cx) => {
           ),
         )
         .child(
-          h_flex().child(
-            button(
-              KEY_BUTTON.primary,
-              "Open its view",
-              `inbox-review-${each.id}`,
-              (cx) => openReview(each, cx),
-            ),
+          buttonRow(
+            [
+              button(
+                KEY_BUTTON.primary,
+                "Open its view",
+                `inbox-review-${each.id}`,
+                (cx) => openReview(each, cx),
+              ),
+            ],
+            sessionButtons(each, KEY_BUTTON.secondary),
           ),
         );
 
@@ -1189,15 +1219,6 @@ export const inbox = (cx) => {
             .gap(8)
             .child(icon(KIND_ICON[each.kind], k.needs))
             .child(fill(headingOf(each), "display", 10, k.needs))
-            .when(discussing.has(each.id), (el) =>
-              el.child(
-                div()
-                  .px(6)
-                  .border(1)
-                  .border_color(k.working)
-                  .child(text("DISCUSSING", "display", 8, k.working)),
-              ),
-            )
             .when(open && each.request !== null && !marks.has(each.id), (el) =>
               el.child(
                 control(

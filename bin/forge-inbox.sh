@@ -4,8 +4,9 @@
 #   list                every request waiting, oldest first, as one JSON array, each as its hook wrote it with any text
 #                       over 20000 characters cut, and `cut` saying whether one was, so the mod never offers to
 #                       approve what it cannot show whole. A request a day old goes: its hook has given up; so does an
-#                       answer whose request is gone. A file that is not a request of the shape its hook writes, or
-#                       that names another one, is skipped.
+#                       answer whose request is gone, and a discussed session's note (hooks/inbox.sh talk_note), or one
+#                       left half made, a day old. A file that is not a request of the shape its hook writes, or that
+#                       names another one, is skipped.
 #   answer <id> <json>  the answer to request <id> (one JSON object), for its hook to take or throw away. Fails when
 #                       there is no such request.
 #   dismiss <id>        takes request <id> out of the inbox with no answer, for one answered elsewhere that stayed: a
@@ -46,6 +47,8 @@ list() {
   for answer in "$inbox"/????????????????.answer.json; do
     [ ! -e "$answer" ] || [ -e "${answer%.answer.json}.json" ] || rm -f "$answer"
   done
+  find "$inbox" -maxdepth 1 \( -type f -o -type l \) \( -name '*.talk' -o -name 'talk.*' \) -mmin +1440 -delete ||
+    true
   now=$(($(date +%s) * 1000))
   for request in "$inbox"/????????????????.json; do
     [ -f "$request" ] && [ ! -L "$request" ] || continue

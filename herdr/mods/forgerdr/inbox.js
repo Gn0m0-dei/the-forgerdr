@@ -112,9 +112,11 @@ export const PLAN_MODE = Object.freeze({ auto: "auto", manual: "default" });
  */
 
 /**
- * An answer hooks/inbox.sh takes: an allow, a deny with an optional reason, a question's answers or a plan's mode.
+ * An answer hooks/inbox.sh takes: an allow, a deny with an optional reason, a question's answers, a plan's mode, or
+ * Discuss, which has the session talk the request over with the human in its pane before it decides.
  * @typedef {{ behavior: "allow" } | { behavior: "deny", message?: string }
- *   | { behavior: "allow", answers: Record<string, string> } | { behavior: "allow", mode: PlanMode }} InboxAnswer
+ *   | { behavior: "allow", answers: Record<string, string> } | { behavior: "allow", mode: PlanMode }
+ *   | { behavior: "discuss" }} InboxAnswer
  */
 
 /** Picked options, by question index: their labels, in the options' order. @typedef {Record<number, string[]>} Picks */
@@ -531,6 +533,41 @@ export const questionAnswer = (answers) => ({ answers, behavior: "allow" });
  * @returns {InboxAnswer}
  */
 export const planAnswer = (mode) => ({ behavior: "allow", mode });
+
+/** @returns {InboxAnswer} */
+export const discussAnswer = () => ({ behavior: "discuss" });
+
+/**
+ * Whether an answer stamps its card: every one but Discuss, which leaves the deciding to the session's pane.
+ * @param {InboxAnswer} answer
+ */
+export const stampsCard = (answer) => answer.behavior !== "discuss";
+
+// What a button that takes the human to a card's session does: Discuss answers its request (discussAnswer), and the
+// card goes; a go only goes there, and the card stays.
+export const TO_SESSION = Object.freeze({ discuss: "discuss", go: "go" });
+
+/** @typedef {typeof TO_SESSION[keyof typeof TO_SESSION]} ToSession */
+
+/**
+ * @typedef {object} SessionButton
+ * @property {string} label
+ * @property {ToSession} to
+ */
+
+/**
+ * The buttons that take the human to a card's session: Discuss and Go to session on a request; an agent waiting in its
+ * pane has nothing to answer, only its pane to go to.
+ * @param {InboxCard} card
+ * @returns {SessionButton[]}
+ */
+export const sessionButtonsOf = (card) =>
+  card.request === null
+    ? [{ label: "Go to its pane", to: TO_SESSION.go }]
+    : [
+        { label: "Discuss", to: TO_SESSION.discuss },
+        { label: "Go to session", to: TO_SESSION.go },
+      ];
 
 // The stamp an answer gets (design 05b, after the mark): the gnomemark in gold for a yes, in red for a no.
 export const MARK = Object.freeze({ no: "no", yes: "yes" });

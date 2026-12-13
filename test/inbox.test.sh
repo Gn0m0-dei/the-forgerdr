@@ -127,11 +127,24 @@ expect "sent back, Claude is told what to change" \
   '["PermissionRequest",{"behavior":"deny","message":"The user wants changes to the plan, from the forgerdr inbox: name the file plan7.txt"}]' \
   "$(decision)"
 
+# Discuss, on any request: Claude is told the user wants to talk it over in the session before deciding.
+talked_over="The user wants to talk this over in the session before deciding: pick no option and do not go on; ask in \
+the chat what they want to discuss and wait."
+for discussed in "$push" "$question" "$gate" "$plan"; do
+  asking "$discussed"
+  id="$(requests)"
+  kind="$(jq -r '.kind' "$inbox/$id.json")"
+  answer "$id" '{"behavior":"discuss"}'
+  expect "a $kind discussed is denied, Claude told to ask what the user wants to talk over and wait" \
+    "$(jq -cn --arg message "$talked_over" '["PermissionRequest", {behavior: "deny", message: $message}]')" "$(decision)"
+done
+
 # Anything can write in the inbox: an answer that is not one the request takes is thrown away, and the hook waits on.
 asking "$push"
 id="$(requests)"
 for wrong in '{"behavior":"allow","answers":{"x":"y"}}' '{"behavior":"maybe"}' '{"behavior":"allow","mode":"auto"}' 'not json' \
-  '{"behavior":"deny","message":7}' '{"behavior":"allow","updatedInput":{"command":"rm -rf ~"}}'; do
+  '{"behavior":"deny","message":7}' '{"behavior":"allow","updatedInput":{"command":"rm -rf ~"}}' \
+  '{"behavior":"discuss","message":"go on anyway"}'; do
   printf '%s' "$wrong" > "$inbox/$id.answer.json"
   expect "a wrong answer is ignored: $wrong" "yes" "$(still_waiting)"
   expect "and thrown away: $wrong" "no" "$([ -e "$inbox/$id.answer.json" ] && echo yes || echo no)"
@@ -340,6 +353,59 @@ expect "a question between long inline code and more inline code still asks" "bl
   "$(stopping "\`$code\` Which one? \`x\`" | jq -r '.decision')"
 expect "and a question inside long inline code asks nothing" "" "$(stopping "\`$code Which one? \`x\`" | jq -r '.decision')"
 
+# A request discussed has its session ask, typed in the chat, what the user wants to talk over: the session's next stop
+# lets that through once, and no other session's.
+talking="$(printf 'You want to talk it over first.\n\nWhat would you like to discuss?')"
+asking "$push"
+id="$(requests)"
+answer "$id" '{"behavior":"discuss"}'
+expect "after a discuss, another session's typed question still goes back" "block" \
+  "$(stop_input "$talking" | jq -c '.session_id = "s2"' | HC_TERMINAL_ID=t8 bash "$hook" stop | jq -r '.decision')"
+expect "the discussed session's typed question goes through" "" "$(stopping "$talking")"
+expect "once: its next one goes back as usual" "block" "$(stopping "$talking" | jq -r '.decision')"
+expect "and nothing of the discuss is left in the inbox" "" "$(ls "$inbox")"
+asking "$push"
+id="$(requests)"
+answer "$id" '{"behavior":"discuss"}'
+stopping 'Ready.' >/dev/null
+expect "the next stop takes it, whether it asks or not" "block" "$(stopping "$talking" | jq -r '.decision')"
+asking "$push"
+id="$(requests)"
+answer "$id" '{"behavior":"discuss"}'
+asking "$question"
+id="$(requests)"
+answer "$id" '{"behavior":"deny"}'
+expect "a session that asks again after a discuss went on: its typed question goes back" "block" \
+  "$(stopping "$talking" | jq -r '.decision')"
+# Only the main thread's own requests count: a subagent of the session asks of its own, and its stop is not this one.
+subagent_push="$(jq -c '.agent_id = "a1" | .agent_type = "Explore"' <<<"$push")"
+asking "$push"
+id="$(requests)"
+answer "$id" '{"behavior":"discuss"}'
+asking "$subagent_push"
+id="$(requests)"
+answer "$id" '{"behavior":"deny"}'
+expect "a subagent asking between a discuss and the stop keeps the session's pass" "" "$(stopping "$talking")"
+asking "$subagent_push"
+id="$(requests)"
+answer "$id" '{"behavior":"discuss"}'
+expect "a subagent's request discussed gives the session no pass" "block" "$(stopping "$talking" | jq -r '.decision')"
+expect "and leaves no note" "" "$(ls "$inbox")"
+asking "$push"
+id="$(requests)"
+printf 'kept' > "$sandbox/linked"
+ln -s "$sandbox/linked" "$inbox/s1.talk"
+answer "$id" '{"behavior":"discuss"}'
+expect "a link put where the note goes is replaced, never written through" "kept no" \
+  "$(cat "$sandbox/linked") $([ -L "$inbox/s1.talk" ] && echo yes || echo no)"
+stopping 'Ready.' >/dev/null
+asking "$(jq -c '.session_id = "../s1"' <<<"$push")"
+id="$(requests)"
+answer "$id" '{"behavior":"discuss"}'
+expect "a session whose id names no file is still answered" \
+  "$(jq -cn --arg message "$talked_over" '["PermissionRequest", {behavior: "deny", message: $message}]')" "$(decision)"
+expect "and leaves no note, in the inbox or out of it" "" "$(ls "$inbox"; find "$sandbox" -maxdepth 1 -name '*.talk')"
+
 # "Chat about this" in the pane rejects a question without ending its hook, and no tool runs to settle it: the session's
 # next stop takes away what its main thread still asks, a session started with --agent included (agent_type and no
 # agent_id), so that hook leaves without a decision. What a subagent of the session asks, and what another session
@@ -404,6 +470,14 @@ rm -f "$inbox/00000000000000f7.json"
 printf '{"behavior":"allow"}' > "$inbox/0000000000000099.answer.json"
 bash "$cli" list >/dev/null
 expect "an answer whose request is gone is cleared" "no" "$([ -e "$inbox/0000000000000099.answer.json" ] && echo yes || echo no)"
+printf '' > "$inbox/s8.talk"
+printf '' > "$inbox/s9.talk"
+printf '' > "$inbox/talk.a1b2c3"
+touch -t 202601010000 "$inbox/s9.talk" "$inbox/talk.a1b2c3"
+bash "$cli" list >/dev/null
+expect "a discussed session's note a day old goes, and one left half made, a newer one stays" "./s8.talk" \
+  "$(cd "$inbox" && find . \( -name '*.talk' -o -name 'talk.*' \) | sort)"
+rm -f "$inbox/s8.talk"
 
 bash "$cli" answer 00000000000000b2 '{"behavior":"deny","message":"use pnpm test:unit"}' >/dev/null
 expect "an answer is written for its request's hook" '{"behavior":"deny","message":"use pnpm test:unit"}' "$(cat "$inbox/00000000000000b2.answer.json")"

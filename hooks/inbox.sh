@@ -17,8 +17,10 @@
 #           with the same values in the fields both sides carry.
 #   stop    Stop: first the session's main thread waits on no dialog, so what it still asks goes, and the waiting hook
 #           with it. Then a turn that ends on a question typed in the chat, which the inbox never sees, goes back once
-#           to ask it with AskUserQuestion. Only the final message is read, never the transcript. An agent forgerdr
-#           dispatched (FORGE_REPORT_TO) asks the session that dispatched it instead: hooks/agent-state.sh.
+#           to ask it with AskUserQuestion, but for the first stop after the inbox's Discuss on one of its requests,
+#           whose question asks what the user wants to talk over (talk_note). Only the final message is read, never
+#           the transcript. An agent forgerdr dispatched (FORGE_REPORT_TO) asks the session that dispatched it
+#           instead: hooks/agent-state.sh.
 # Outside herdr it does nothing: the pane's dialog is the only one. Nor for a claude -p run in a herdr terminal, which
 # nobody answers there and which has no AskUserQuestion: Claude Code denies what it would ask, as in any claude -p.
 # shellcheck source-path=SCRIPTDIR/..
@@ -50,10 +52,15 @@ readonly REQUEST_FILTER='{
   created: (now * 1000 | floor)
 }'
 
+# What Claude is told of a request discussed in the inbox.
+readonly TALK_IT_OVER="The user wants to talk this over in the session before deciding: pick no option and do not go \
+on; ask in the chat what they want to discuss and wait."
+
 # Claude Code's decision from an answer the request takes, and only from one: an allow with nothing else for a
 # permission, with an answer to each of its questions for a question or a gate, with the mode picked for a plan; a deny
-# with an optional reason, which Claude is told comes from the user. Its input is the request, then the answer file,
-# which must hold one JSON document. Fails on any other answer.
+# with an optional reason, which Claude is told comes from the user; and Discuss, on any request, a deny that tells
+# Claude to talk it over with the user in the session before it decides. Its input is the request, then the answer
+# file, which must hold one JSON document. Fails on any other answer.
 # shellcheck disable=SC2016 # a jq filter
 readonly DECISION_FILTER='
   .[0] as $r
@@ -69,6 +76,8 @@ readonly DECISION_FILTER='
     def asked: [$r.tool_input.questions[]?.question] | sort;
   if only(["behavior", "message"]) and $a.behavior == "deny" and (($a.message // "") | type) == "string" then
     {behavior: "deny", message: (if ($a.message // "") == "" then denied + "." else denied + ": " + $a.message[:2000] end)}
+  elif only(["behavior"]) and $a.behavior == "discuss" then
+    {behavior: "deny", message: $talk}
   elif $r.kind == "permission" and only(["behavior"]) and $a.behavior == "allow" then
     {behavior: "allow"}
   elif ($r.kind == "question" or $r.kind == "gate") and only(["behavior", "answers"]) and $a.behavior == "allow"
@@ -83,8 +92,22 @@ readonly DECISION_FILTER='
 request=""
 answer=""
 
+# The note a session whose main thread had a request discussed leaves in the inbox, by its session id: its next stop
+# takes it and lets the question it types to ask what to talk over through, once. None for an id that cannot name a
+# file. bin/forge-inbox.sh list takes one a day old, for a session that never stopped again.
+talk_note() {
+  if [[ "$1" =~ ^[A-Za-z0-9_-]{1,128}$ ]]; then printf '%s/%s.talk\n' "$inbox" "$1"; fi
+}
+
+# Leaves note $1, replacing whatever has its name, a link included, rather than writing through it.
+leave_note() {
+  local made
+  made="$(mktemp "$inbox/talk.XXXXXX")" || return
+  mv -f "$made" "$1"
+}
+
 ask() {
-  local input id kept decision
+  local input id kept decision note
   input="$(cat)"
   mkdir -p "$inbox"
   chmod 700 "$inbox"
@@ -94,13 +117,21 @@ ask() {
   trap 'rm -f "$request" "$request.tmp" "$answer"' EXIT
   trap 'exit 0' TERM INT HUP
   kept="$(printf '%s' "$input" | jq -c --arg id "$id" --arg terminal "$HC_TERMINAL_ID" "$REQUEST_FILTER")"
+  # A main thread that asks again after a discuss went on instead of talking it over: its note goes. A subagent's
+  # request neither takes the note nor leaves one: its stop is not the session's.
+  note="$(talk_note "$(jq -r 'select(.agent_id == "") | .session_id' <<<"$kept")")"
+  [ -z "$note" ] || rm -f "$note"
   printf '%s\n' "$kept" > "$request.tmp"
   mv "$request.tmp" "$request"
   while [ -f "$request" ]; do
     if [ -L "$answer" ]; then
       rm -f "$answer"
     elif [ -f "$answer" ]; then
-      if decision="$({ printf '%s\n' "$kept"; cat "$answer"; } | jq -cs "$DECISION_FILTER" 2>/dev/null)"; then
+      if decision="$({ printf '%s\n' "$kept"; cat "$answer"; } |
+        jq -cs --arg talk "$TALK_IT_OVER" "$DECISION_FILTER" 2>/dev/null)"; then
+        # A note that cannot be left only costs the session's typed question its pass, never the decision.
+        [ -z "$note" ] || [ "$(jq -r '.hookSpecificOutput.decision.message' <<<"$decision")" != "$TALK_IT_OVER" ] ||
+          leave_note "$note" || true
         printf '%s\n' "$decision"
         return 0
       fi
@@ -185,14 +216,18 @@ readonly ASKING_FILTER='
 # shellcheck disable=SC2016 # a jq filter
 readonly SWEPT_FILTER='select(.session_id == $session and .terminal == $terminal and (.agent_id // "") == "") | .id'
 
-# Stop's input must be one JSON object naming its session; anything else sweeps nothing.
+# The session Stop's input $1 names, when it is one JSON object naming one; nothing otherwise.
+session_of() {
+  jq -rs 'select(length == 1) | .[0] | select(type == "object") | .session_id | select(type == "string")' \
+    <<<"$1" 2>/dev/null || true
+}
+
+# Sweeps what session $1 still asks (SWEPT_FILTER); nothing for no session.
 sweep() {
-  local session swept id
+  local swept id
+  [ -n "$1" ] || return 0
   compgen -G "$inbox/????????????????.json" >/dev/null || return 0
-  session="$(jq -rs 'select(length == 1) | .[0] | select(type == "object") | .session_id | select(type == "string")' \
-    <<<"$1" 2>/dev/null)" || return 0
-  [ -n "$session" ] || return 0
-  swept="$(requests | jq -r --arg session "$session" --arg terminal "$HC_TERMINAL_ID" "$SWEPT_FILTER")" || return 0
+  swept="$(requests | jq -r --arg session "$1" --arg terminal "$HC_TERMINAL_ID" "$SWEPT_FILTER")" || return 0
   while IFS= read -r id; do
     [[ "$id" =~ ^[0-9a-f]{16}$ ]] || continue
     rm -f "$inbox/$id.json"
@@ -200,9 +235,15 @@ sweep() {
 }
 
 stop() {
-  local input decision
+  local input session decision note
   input="$(cat)"
-  sweep "$input"
+  session="$(session_of "$input")"
+  sweep "$session"
+  note="$(talk_note "$session")"
+  if [ -n "$note" ] && { [ -e "$note" ] || [ -L "$note" ]; }; then
+    rm -f "$note"
+    return 0
+  fi
   [ -z "${FORGE_REPORT_TO:-}" ] || return 0
   decision="$(printf '%s' "$input" | jq -cs --arg reason "$ASK_IT_REASON" "$ASKING_FILTER")" || return 0
   [ -z "$decision" ] || printf '%s\n' "$decision"
