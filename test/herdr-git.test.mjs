@@ -1,7 +1,7 @@
 // The Git panel's pure logic, which imports neither herdr nor gpui-kit, under Node's own runner.
 // Node is not herdr's runtime: herdr-app check and the gallery cover that.
 // Run: node --test test/herdr-git.test.mjs
-import { deepStrictEqual, strictEqual } from "node:assert";
+import { deepStrictEqual, rejects, strictEqual } from "node:assert";
 import { test } from "node:test";
 import {
   ACTION,
@@ -23,6 +23,7 @@ import {
   commitAge,
   commitSubjects,
   conflictsPrompt,
+  detailListed,
   detailRows,
   failureText,
   fileFolded,
@@ -30,6 +31,7 @@ import {
   GRAPH,
   graphCheckoutItem,
   graphRows,
+  headWaiting,
   laneStart,
   menuItems,
   nameOrder,
@@ -41,6 +43,7 @@ import {
   SPLIT,
   SUBJECT,
   sessionsAt,
+  showDetail,
   sideFlag,
   splitOrders,
   splitWidth,
@@ -1573,6 +1576,32 @@ test("a commit's file of more than a thousand lines starts folded and says why; 
   );
 });
 
+test("a commit's diff lists for colours the hunks its rows show, by each one's first line, and every hunk of a file folded; not one past the list's cap", () => {
+  const files = madeUpFiles([1200, 3, 2]);
+  const [big, small, last] = files;
+  /** @param {Map<string, boolean>} decisions */
+  const listed = (decisions) =>
+    detailListed(detailRows(files, decisions), decisions, "abc123").map(
+      ({ hunk, path, scope }) => [hunk === big.hunks[0] ? "big" : path, scope],
+    );
+  // The big file starts folded: its hunk is listed all the same.
+  deepStrictEqual(listed(new Map()), [
+    ["big", "abc123"],
+    [small.path, "abc123"],
+    [last.path, "abc123"],
+  ]);
+  const huge = madeUpFiles([...Array.from({ length: 93 }, () => 176), 213]);
+  const rows = detailRows(huge, new Map());
+  const shown = new Set(
+    rows.flatMap((row) => (row.kind === "line" ? [row.hunk] : [])),
+  );
+  deepStrictEqual(
+    detailListed(rows, new Map(), "abc123").map(({ hunk }) => hunk),
+    [...shown],
+  );
+  strictEqual(shown.size < huge.length, true);
+});
+
 /**
  * An order of the panel, as the menu, the dialog or the panel leaves it.
  * @param {string} id
@@ -1707,6 +1736,25 @@ test("a busy row tells its order: its label while it runs, waiting: its label wh
   strictEqual(
     busyWords({ label: "Push main", waiting: true }),
     "waiting: Push main",
+  );
+});
+
+test("the panel's head names the first two orders waiting with no row of their own and counts the rest", () => {
+  /** @param {string} label @param {boolean} waiting */
+  const busy = (label, waiting) => ({ label, waiting });
+  deepStrictEqual(headWaiting([]), []);
+  deepStrictEqual(
+    headWaiting([busy("Fetch", false), busy("Push main", true)]),
+    ["waiting: Push main"],
+  );
+  deepStrictEqual(
+    headWaiting([
+      busy("Push main", true),
+      busy("Pull topic", true),
+      busy("Delete old", true),
+      busy("Prune", true),
+    ]),
+    ["waiting: Push main", "waiting: Pull topic", "+2 more waiting"],
   );
 });
 
@@ -1925,4 +1973,94 @@ test("checking out origin's branch that has a local one of its name marks that o
   // One lane: the chip starts at 6 + 14 + 6; past it, the commit.
   deepStrictEqual(graphMark(30), onDone);
   deepStrictEqual(graphMark(400), { kind: SUBJECT.commit, name: "a" });
+});
+
+const SHOWN_DIFF = [
+  "diff --git a/src/total.js b/src/total.js",
+  "--- a/src/total.js",
+  "+++ b/src/total.js",
+  "@@ -1 +1 @@",
+  "-let sum = 0;",
+  "+let sum = 1;",
+].join("\n");
+
+/**
+ * A commit's diff shown as the panel's task shows it, keeping each step.
+ * @param {object} [more]
+ */
+const detailParts = (more = {}) => {
+  /** @type {unknown[]} */
+  const steps = [];
+  const parts = {
+    current: () => true,
+    fail: (/** @type {unknown} */ error) => steps.push(["fail", String(error)]),
+    lay: (/** @type {{ path: string }[]} */ files) =>
+      steps.push(["lay", files.map(({ path }) => path)]),
+    read: async () => {
+      steps.push("read");
+      return SHOWN_DIFF;
+    },
+    rest: async () => {
+      steps.push("rest");
+    },
+    ...more,
+  };
+  return { parts, steps };
+};
+
+test("a commit's diff is read and parsed, then the app draws, then it is laid out", async () => {
+  const { parts, steps } = detailParts();
+  await showDetail(parts);
+  deepStrictEqual(steps, ["read", "rest", ["lay", ["src/total.js"]]]);
+});
+
+test("a commit's diff is not laid out when another commit was chosen while the app drew", async () => {
+  let chosen = true;
+  const { parts, steps } = detailParts({
+    current: () => chosen,
+    rest: async () => {
+      chosen = false;
+    },
+  });
+  await showDetail(parts);
+  deepStrictEqual(steps, ["read"]);
+});
+
+test("a commit's diff that cannot be read or laid out tells why, unless another commit was chosen", async () => {
+  const away = detailParts({
+    read: async () => {
+      throw new Error("git is away");
+    },
+  });
+  await showDetail(away.parts);
+  deepStrictEqual(away.steps, [["fail", "Error: git is away"]]);
+  const other = detailParts({
+    current: () => false,
+    read: async () => {
+      throw new Error("git is away");
+    },
+  });
+  await showDetail(other.parts);
+  deepStrictEqual(other.steps, []);
+  const broken = detailParts({
+    lay: () => {
+      throw new Error("the rows broke");
+    },
+  });
+  await showDetail(broken.parts);
+  deepStrictEqual(broken.steps, [
+    "read",
+    "rest",
+    ["fail", "Error: the rows broke"],
+  ]);
+});
+
+test("the wait before a commit's diff is laid out throws past it once the copy closes: that ends the task", async () => {
+  const { parts, steps } = detailParts({
+    rest: async () => {
+      throw new Error("the copy closed");
+    },
+  });
+  await rejects(showDetail(parts), /the copy closed/);
+  deepStrictEqual(steps, ["read"]);
 });

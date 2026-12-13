@@ -6,6 +6,7 @@
 import { PROGRAM_KIND, programKind } from "./sessions.js";
 
 /** @typedef {import("herdr").PaneInfo} PaneInfo */
+/** @typedef {import("./syntax.js").Run} Run */
 
 export const LINE_KIND = Object.freeze({ add: "add", ctx: "ctx", del: "del" });
 
@@ -147,6 +148,33 @@ export const codeWindow = (code, shift) => {
 };
 
 /**
+ * The runs of a stretch of a line's code, from one character to before another; a run cut keeps its kind.
+ * @param {Run[]} runs the line's, which joined are its code
+ * @param {number} from
+ * @param {number} to
+ * @returns {Run[]}
+ */
+export const cutRuns = (runs, from, to) => {
+  let start = 0;
+  return runs.flatMap(({ kind, text }) => {
+    const at = start;
+    start += text.length;
+    const piece = text.slice(Math.max(0, from - at), Math.max(0, to - at));
+    return piece ? [{ kind, text: piece }] : [];
+  });
+};
+
+/**
+ * The runs of what a scrolled line shows of its code (syntax.js), cut as codeWindow cuts its text.
+ * @param {Run[]} runs
+ * @param {number} shift how far its file's code is scrolled, in layout px
+ */
+export const windowRuns = (runs, shift) => {
+  const start = Math.floor(shift / CODE.glyph);
+  return cutRuns(runs, start, start + CODE.visible);
+};
+
+/**
  * @typedef {object} DiffFile
  * @property {string} path where it is now (where it was, for a deleted file)
  * @property {string} oldPath
@@ -182,20 +210,47 @@ export const moreNote = (left, what) =>
   `${left} more rows not shown: fold ${what} to see the rest`;
 
 /**
- * A list's rows, as many as it takes: past DIFF_LIMIT.rows, the first ones and, last, a row that tells how many were
- * left out.
- * @template T
- * @param {T[]} rows
- * @param {(left: number) => T} more the last row, for how many were left out
- * @returns {T[]}
+ * A stretch of a list's rows, made only as far as the list takes them: at the bridge's cap a diff holds more than twice
+ * the rows a list takes, and making them all took a good part of what herdr lets a call run.
+ * @template R
+ * @typedef {object} ListPiece
+ * @property {number} count how many rows it makes
+ * @property {number} last where its last line's row is among them; -1 when it has no line
+ * @property {(take: number, capped: boolean) => R[]} rows its first `take` rows, `capped` when they leave out its last
+ *   line's
  */
-export const capRows = (rows, more) =>
-  rows.length <= DIFF_LIMIT.rows
-    ? rows
-    : [
-        ...rows.slice(0, DIFF_LIMIT.rows - 1),
-        more(rows.length - DIFF_LIMIT.rows + 1),
-      ];
+
+/**
+ * Rows already made, as a piece of a list.
+ * @template R
+ * @param {R[]} rows
+ * @returns {ListPiece<R>}
+ */
+export const madePiece = (rows) => ({
+  count: rows.length,
+  last: -1,
+  rows: (take) => (take < rows.length ? rows.slice(0, take) : rows),
+});
+
+/**
+ * A list's rows, as many as it takes, made only from the pieces it takes them from: past DIFF_LIMIT.rows, the first
+ * ones and, last, a row that tells how many were left out.
+ * @template R
+ * @param {ListPiece<R>[]} pieces
+ * @param {(left: number) => R} more the last row, for how many were left out
+ * @returns {R[]}
+ */
+export const capPieces = (pieces, more) => {
+  const total = pieces.reduce((sum, { count }) => sum + count, 0);
+  const kept = total <= DIFF_LIMIT.rows ? total : DIFF_LIMIT.rows - 1;
+  let room = kept;
+  const rows = pieces.flatMap((piece) => {
+    const take = Math.min(piece.count, room);
+    room -= take;
+    return take > 0 ? piece.rows(take, piece.last >= take) : [];
+  });
+  return kept < total ? [...rows, more(total - kept)] : rows;
+};
 
 /**
  * @typedef {object} ParsedDiff
@@ -239,6 +294,8 @@ export const capRows = (rows, more) =>
  * @property {RoundComment[]} comments
  */
 
+// Tried only on a line that starts as it does: herdr's QuickJS tries an anchored regex at every place in a line, which
+// on a diff at the bridge's cap took three quarters of its parse.
 const HUNK = /^@@ -(\d+)(?:,\d+)? \+(\d+)(?:,\d+)? @@/;
 const CUT = "\\ forgerdr: cut at ";
 const NOT_SHOWN = "\\ forgerdr: not shown: ";
@@ -362,7 +419,7 @@ export const parseDiff = (text) => {
         path: names?.[2] ?? "",
       };
       hunk = null;
-    } else if (file !== null && HUNK.test(line)) {
+    } else if (file !== null && line.startsWith("@@ -") && HUNK.test(line)) {
       const [, from, to] = HUNK.exec(line) ?? [];
       old = Number(from);
       now = Number(to);
@@ -565,7 +622,8 @@ export const feedbackOf = (round, comments) => {
 /**
  * @template {LineComment} [T=RoundComment]
  * @typedef {{ key: string, file: DiffFile } & (
- *   { kind: "file" } | { kind: "hunk", header: string, hunk: Hunk } | { kind: "line", line: DiffLine, hunk: Hunk }
+ *   { kind: "file" } | { kind: "hunk", header: string, hunk: Hunk }
+ *   | { kind: "line", line: DiffLine, hunk: Hunk, at: number }
  *   | { kind: "comments", side: Side, number: number, comments: T[] }
  *   | { kind: "compose", side: Side, number: number } | { kind: "outdated", comments: T[] })} DiffRow
  */
@@ -581,80 +639,190 @@ export const lineSpot = (line) =>
     : { number: line.new ?? 0, side: SIDE.new };
 
 /**
- * The rows the round's view draws, one after the other: a header per file, then, unless the file is folded, its
- * outdated comments, and each hunk's header and lines, with the comments placed on a line, and the field to write one,
- * right under it.
+ * What a list makes of a diff's rows: one row of its own of a hunk's head and of each line, told whether the list
+ * leaves out the hunk's last line; any number of each other row.
+ * @template {LineComment} T
+ * @template R
+ * @typedef {object} RowMaker
+ * @property {(row: Extract<DiffRow<T>, { kind: "hunk" }>, capped: boolean) => R} hunk
+ * @property {(row: Extract<DiffRow<T>, { kind: "line" }>, capped: boolean) => R} line
+ * @property {(row: Exclude<DiffRow<T>, { kind: "hunk" | "line" }>) => R[]} other
+ */
+
+/**
+ * A row under a line: its comments, or the field to write one.
+ * @template {LineComment} T
+ * @typedef {Extract<DiffRow<T>, { kind: "comments" | "compose" }>} UnderRow
+ */
+
+/**
+ * What goes under each line of a file: the comments placed on it and the field to write one; null when nothing does,
+ * so a long file's lines are not looked up one by one.
+ * @template {LineComment} T
+ * @param {DiffFile} file
+ * @param {RowsView<T>} view
+ * @param {string[]} keys the placed comments', all files' (placeKey)
+ * @returns {((line: DiffLine) => UnderRow<T>[]) | null}
+ */
+const underLines = (file, view, keys) => {
+  const { composing, placed } = view;
+  const writing = composing !== null && composing.path === file.path;
+  if (!writing && !keys.some((key) => key.startsWith(`${file.path}:`)))
+    return null;
+  return (line) => {
+    /** @type {UnderRow<T>[]} */
+    const rows = [];
+    const spots = [
+      lineSpot(line),
+      ...(line.kind === LINE_KIND.ctx
+        ? [{ number: line.old ?? 0, side: SIDE.old }]
+        : []),
+    ];
+    for (const { side, number } of spots) {
+      const key = placeKey(file.path, side, number);
+      const comments = placed.get(key);
+      if (comments !== undefined)
+        rows.push({
+          comments,
+          file,
+          key: `comments:${key}`,
+          kind: "comments",
+          number,
+          side,
+        });
+    }
+    const spot = lineSpot(line);
+    if (
+      writing &&
+      composing.side === spot.side &&
+      composing.line === spot.number
+    )
+      rows.push({
+        file,
+        key: `compose:${placeKey(file.path, spot.side, spot.number)}`,
+        kind: "compose",
+        number: spot.number,
+        side: spot.side,
+      });
+    return rows;
+  };
+};
+
+/**
+ * A hunk's rows as a piece of a list: its head, then each line with what goes under it, made only as far as the list
+ * takes them. What goes under the lines is made at once, to be counted: a file with none has its lines counted alone.
+ * @template {LineComment} T
+ * @template R
+ * @param {DiffFile} file
+ * @param {Hunk} hunk
+ * @param {((line: DiffLine) => UnderRow<T>[]) | null} under
+ * @param {RowMaker<T, R>} make
+ * @returns {ListPiece<R>}
+ */
+const hunkPiece = (file, hunk, under, make) => {
+  const { lines } = hunk;
+  const below =
+    under === null
+      ? null
+      : lines.map((line) => under(line).flatMap(make.other));
+  const count =
+    1 +
+    lines.length +
+    (below?.reduce((sum, rows) => sum + rows.length, 0) ?? 0);
+  return {
+    count,
+    last: lines.length === 0 ? -1 : count - 1 - (below?.at(-1)?.length ?? 0),
+    rows: (take, capped) => {
+      const rows = [
+        make.hunk(
+          {
+            file,
+            header: hunk.header,
+            hunk,
+            key: `hunk:${file.path}:${hunk.header}`,
+            kind: "hunk",
+          },
+          capped,
+        ),
+      ];
+      // some, to stop where the list does; not for…of over entries(), three times slower in herdr's QuickJS.
+      lines.some((line, at) => {
+        if (rows.length >= take) return true;
+        rows.push(
+          make.line(
+            {
+              at,
+              file,
+              hunk,
+              key: `line:${file.path}:${line.old ?? ""}:${line.new ?? ""}`,
+              kind: "line",
+              line,
+            },
+            capped,
+          ),
+        );
+        if (below !== null) rows.push(...below[at]);
+        return false;
+      });
+      return rows.length > take ? rows.slice(0, take) : rows;
+    },
+  };
+};
+
+/**
+ * The rows a list makes of a diff, as pieces (capPieces), one after the other: a header per file, then, unless the file
+ * is folded, its outdated comments, and each hunk's header and lines, with the comments placed on a line, and the field
+ * to write one, right under it.
+ * @template {LineComment} T
+ * @template R
+ * @param {DiffFile[]} files
+ * @param {RowsView<T>} view
+ * @param {RowMaker<T, R>} make
+ * @returns {ListPiece<R>[]}
+ */
+export const diffPieces = (files, view, make) => {
+  const keys = [...view.placed.keys()];
+  return files.flatMap((file) => {
+    const head = make.other({ file, key: `file:${file.path}`, kind: "file" });
+    if (view.collapsed.has(file.path) || file.binary) return [madePiece(head)];
+    const outdated = view.outdated.filter(
+      (comment) => comment.path === file.path,
+    );
+    const under = underLines(file, view, keys);
+    return [
+      madePiece(
+        outdated.length === 0
+          ? head
+          : [
+              ...head,
+              ...make.other({
+                comments: outdated,
+                file,
+                key: `outdated:${file.path}`,
+                kind: "outdated",
+              }),
+            ],
+      ),
+      ...file.hunks.map((hunk) => hunkPiece(file, hunk, under, make)),
+    ];
+  });
+};
+
+/**
+ * The rows the round's view draws, one after the other, all of them (diffPieces).
  * @template {LineComment} T
  * @param {DiffFile[]} files
  * @param {RowsView<T>} view
  * @returns {DiffRow<T>[]}
  */
-export const diffRows = (files, view) =>
-  files.flatMap((file) => {
-    /** @type {DiffRow<T>[]} */
-    const rows = [{ file, key: `file:${file.path}`, kind: "file" }];
-    if (view.collapsed.has(file.path) || file.binary) return rows;
-    const outdated = view.outdated.filter(
-      (comment) => comment.path === file.path,
-    );
-    if (outdated.length > 0)
-      rows.push({
-        comments: outdated,
-        file,
-        key: `outdated:${file.path}`,
-        kind: "outdated",
-      });
-    for (const hunk of file.hunks) {
-      rows.push({
-        file,
-        header: hunk.header,
-        hunk,
-        key: `hunk:${file.path}:${hunk.header}`,
-        kind: "hunk",
-      });
-      for (const line of hunk.lines) {
-        rows.push({
-          file,
-          hunk,
-          key: `line:${file.path}:${line.old ?? ""}:${line.new ?? ""}`,
-          kind: "line",
-          line,
-        });
-        const spots = [
-          lineSpot(line),
-          ...(line.kind === LINE_KIND.ctx
-            ? [{ number: line.old ?? 0, side: SIDE.old }]
-            : []),
-        ];
-        for (const { side, number } of spots) {
-          const key = placeKey(file.path, side, number);
-          const comments = view.placed.get(key);
-          if (comments !== undefined)
-            rows.push({
-              comments,
-              file,
-              key: `comments:${key}`,
-              kind: "comments",
-              number,
-              side,
-            });
-        }
-        const spot = lineSpot(line);
-        const { composing } = view;
-        if (
-          composing !== null &&
-          composing.path === file.path &&
-          composing.side === spot.side &&
-          composing.line === spot.number
-        )
-          rows.push({
-            file,
-            key: `compose:${placeKey(file.path, spot.side, spot.number)}`,
-            kind: "compose",
-            number: spot.number,
-            side: spot.side,
-          });
-      }
-    }
-    return rows;
-  });
+export const diffRows = (files, view) => {
+  /** @type {RowMaker<T, DiffRow<T>>} */
+  const each = {
+    hunk: (row) => row,
+    line: (row) => row,
+    other: (row) => [row],
+  };
+  return diffPieces(files, view, each).flatMap((piece) =>
+    piece.rows(piece.count, false),
+  );
+};

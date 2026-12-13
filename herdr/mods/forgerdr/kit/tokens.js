@@ -4,6 +4,7 @@ import { shared, theme } from "herdr";
 
 /** @typedef {import("gpui-kit").Color} Color */
 /** @typedef {import("herdr").Status} Status */
+/** @typedef {import("../syntax.js").SyntaxKind} SyntaxKind */
 
 export const FONT = Object.freeze({
   display: "Silkscreen",
@@ -26,6 +27,43 @@ export const BRAND = Object.freeze({
   inkSoft: "#0d0d1266",
   smoke: "#5d5a66",
   whiteHot: "#fff3d6",
+});
+
+// The colour of each kind of code run but plain, which takes the text's: the IDE theme's syntax colours
+// (herdr/ttt/themes/forge-night.json), which the diffs share with the IDE; test/herdr-changes.test.mjs keeps them equal.
+// forge: colour only, where the theme also makes comments and quotes italic and headings and bold text bold: kit/text.js
+// text takes no style; give it one (gpui-kit has .italic() and .font_weight()) and copy the theme's flags with these.
+// forge: forge-night's colours whatever herdr's theme, so on a light one (win98) bold, italic, punctuation and variable
+// runs come out faint; pick a second set by the theme's background, or read the colours from the theme, if that matters.
+/** @satisfies {Record<Exclude<SyntaxKind, typeof import("../syntax.js").SYNTAX_KIND.plain>, Color>} */
+export const SYNTAX = Object.freeze({
+  attribute: "#f5b43c",
+  bold: "#f7f1e8",
+  builtin: "#5fd7d7",
+  code: "#8fcf7a",
+  comment: "#6e6876",
+  constant: "#ff8296",
+  decorator: "#a9e394",
+  escape: "#8ef0ee",
+  function: "#6fa8ff",
+  heading: "#6fa8ff",
+  interpolation: "#c792ea",
+  italic: "#f7f1e8",
+  keyword: "#c792ea",
+  link: "#6fa8ff",
+  namespace: "#f2de6e",
+  number: "#f5b43c",
+  operator: "#5fd7d7",
+  parameter: "#f0607a",
+  property: "#92c0ff",
+  punctuation: "#cfc7bb",
+  quote: "#6e6876",
+  regexp: "#8ef0ee",
+  selector: "#f0607a",
+  string: "#8fcf7a",
+  tag: "#f0607a",
+  type: "#f2de6e",
+  variable: "#cfc7bb",
 });
 
 // The shared key that turns the look's motion off when false; only bridges/motion.js writes it.

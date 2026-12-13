@@ -9,8 +9,8 @@ slimmed by refractor to have no globals, no DOM and no workers) and its `lang/*.
 Every file is vendored unchanged, byte for byte, from the npm tarballs `refractor-5.0.0.tgz` (`lib/`, `lang/`,
 `license`) and `prismjs-1.30.0.tgz` (`LICENSE`). Only the grammars the mod uses are here: bash, docker, go, python,
 rust, typescript and javascript, json, yaml, css, markup (html, xml, svg) and markdown, with clike, which some of them
-build on. The mod's own `syntax.js` is the only module that imports them; it registers the grammars and turns Prism's
-tokens into the runs the diffs draw.
+build on. The mod's own `tokenizer.js` is the only module that imports them; it registers the grammars and turns
+Prism's tokens into the runs the diffs draw, and the mod imports it only when it first colours a hunk.
 
 To update: take the new tarballs, copy the same files over these, and replace the list below with their new hashes
 (`shasum -a 256 lib/*.js lang/*.js` in this folder). `test/herdr-syntax.test.mjs` checks the files against it.

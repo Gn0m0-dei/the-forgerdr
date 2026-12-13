@@ -3,10 +3,11 @@
 // session at work, a worktree removed to take its branch): it names what is lost (git-panel.js askText) and leaves the
 // order only on its yes. It also asks a name: of a new branch or tag, a branch's new one, origin's branch a branch
 // follows (git-panel.js nameText, nameOrder). And it tells an operation that could not be done, and why, in git's own
-// words (git-panel.js failureText), with a terminal to run it in when origin asked for credentials: nothing long stays
-// in the panel. It asks too before the Changes panel throws away a file's changes or a hunk (changes.js discardAsk):
-// its yes goes to that panel, which holds what goes and runs it, as a confirm's goes to the Git panel's orders. Esc and
-// Cancel leave everything as it was; Enter never says yes to a loss.
+// words (git-panel.js failureText), with a terminal to run it in when origin asked for credentials, and a discard of
+// the Changes panel refused or failed, in forgerdr's (git-panel.js discardFailure): nothing long stays in the panel. It
+// asks too before the Changes panel throws away a file's changes or a hunk (changes.js discardAsk): its yes goes to
+// that panel, which holds what goes and runs it, as a confirm's goes to the Git panel's orders. Esc and Cancel leave
+// everything as it was; Enter never says yes to a loss.
 // biome-ignore lint/style/useNodejsImportProtocol: the herdr runtime names its module "crypto", not "node:crypto"
 import { randomUUID } from "crypto";
 import { h_flex, Input, InputState, v_flex } from "gpui-base";

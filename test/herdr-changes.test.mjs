@@ -1,7 +1,14 @@
 // The Changes panel's pure logic, which imports neither herdr nor gpui-kit, under Node's own runner.
 // Node is not herdr's runtime: herdr-app check and the gallery cover that.
 // Run: node --test test/herdr-changes.test.mjs
-import { deepStrictEqual, match, strictEqual } from "node:assert";
+import {
+  deepStrictEqual,
+  match,
+  notStrictEqual,
+  ok,
+  rejects,
+  strictEqual,
+} from "node:assert";
 import { execFileSync } from "node:child_process";
 import {
   existsSync,
@@ -24,11 +31,13 @@ import {
   discardAsk,
   discardDone,
   discardOf,
+  discardRefusal,
   gitOnly,
   heldUnsaved,
   holdsWords,
   hunkFile,
   layoutRows,
+  listedSpots,
   matchSessions,
   openAtFirst,
   panelRows,
@@ -56,14 +65,35 @@ import {
 } from "../herdr/mods/forgerdr/changes.js";
 import { discardFailure } from "../herdr/mods/forgerdr/git-panel.js";
 import {
-  capRows,
+  COLOURING,
+  colourer,
+  colourRange,
+  diedTrying,
+  fileSpots,
+  hunkWindows,
+  keyPrint,
+  windowKey,
+  windowsToColour,
+} from "../herdr/mods/forgerdr/highlight.js";
+import {
+  capPieces,
   DIFF_LIMIT,
   diffLines,
+  diffPieces,
   diffRows,
   FILE_STATUS,
+  LINE_KIND,
+  madePiece,
   parseDiff,
+  placeKey,
   startsFolded,
 } from "../herdr/mods/forgerdr/round.js";
+import {
+  LANGUAGE,
+  SYNTAX_KIND,
+  SYNTAX_LIMIT,
+} from "../herdr/mods/forgerdr/syntax.js";
+import { tokenizeHunk } from "../herdr/mods/forgerdr/tokenizer.js";
 
 const API = "/work/shop/api";
 const REFUNDS = "/work/worktrees/api/refunds";
@@ -339,6 +369,7 @@ const loaderParts = (more = {}) => {
       shown.times += 1;
     },
     report: (where, error) => logged.push([where, String(error)]),
+    rest: async () => {},
     toRead: (tops, at) => checkoutsToRead(tops, new Set([API]), loaded, at),
     ...more,
   };
@@ -385,6 +416,37 @@ test("a fault of the panel's own while the loader shows a read is logged and end
   strictEqual(await readNext({ at: 7, tops: [API] }, parts), false);
   strictEqual(parts.loaded.get(API)?.at, 7);
   deepStrictEqual(logged, [["changes: the loader", "Error: the rows broke"]]);
+});
+
+test("the loader lets the app draw between a diff's parse and the list's remake, the read kept first: what comes meanwhile is newer", async () => {
+  /** @type {string[]} */
+  const steps = [];
+  const { logged, parts } = loaderParts({
+    readDiff: async () => {
+      steps.push("read");
+      return TOTAL_DIFF;
+    },
+    remake: () => steps.push("remake"),
+    rest: async () => {
+      steps.push(parts.loaded.has(API) ? "rest, read kept" : "rest");
+      // The checkout changed meanwhile: it is to be read again.
+      parts.loaded.delete(API);
+    },
+  });
+  strictEqual(await readNext({ at: 7, tops: [API] }, parts), true);
+  deepStrictEqual(steps, ["read", "rest, read kept", "remake"]);
+  strictEqual(parts.loaded.has(API), false);
+  deepStrictEqual(logged, []);
+});
+
+test("the loader's wait throws past it, unlogged, once the copy closes: that ends the loader's task", async () => {
+  const { logged, parts, shown } = loaderParts({
+    rest: async () => {
+      throw new Error("the copy closed");
+    },
+  });
+  await rejects(readNext({ at: 7, tops: [API] }, parts), /the copy closed/);
+  deepStrictEqual([shown.times, logged], [0, []]);
 });
 
 test("a round starts on the forge's read, and the diffs of checkouts it no longer lists go", () => {
@@ -644,6 +706,11 @@ test("the panel is one flat list: repositories, their checkouts, and an unfolded
       2 * ROW_HEIGHT.file +
       2 * ROW_HEIGHT.hunk +
       5 * ROW_HEIGHT.line,
+  );
+  // A line's row knows where its line is in its hunk: its colours start from there.
+  deepStrictEqual(
+    rows.flatMap((row) => (row.kind === "line" ? [row.at] : [])),
+    [0, 1, 2, 3, 0],
   );
 });
 
@@ -1012,13 +1079,93 @@ test("a file's diff lines are its hunks' lines, and a file of more than a thousa
 test("a list keeps its rows up to the limit, else the first ones and a last row that tells how many it left out", () => {
   /** @param {number} count */
   const numbers = (count) => Array.from({ length: count }, (_, index) => index);
-  /** @param {number} left */
-  const more = (left) => -left;
-  deepStrictEqual(capRows(numbers(8999), more), numbers(8999));
-  deepStrictEqual(capRows(numbers(9000), more), numbers(9000));
-  const capped = capRows(numbers(9001), more);
-  strictEqual(capped.length, DIFF_LIMIT.rows);
-  deepStrictEqual(capped.slice(-2), [8998, -2]);
+  /** @param {number} count */
+  const capped = (count) =>
+    capPieces([madePiece(numbers(count))], (left) => -left);
+  deepStrictEqual(capped(8999), numbers(8999));
+  deepStrictEqual(capped(9000), numbers(9000));
+  const cut = capped(9001);
+  strictEqual(cut.length, DIFF_LIMIT.rows);
+  deepStrictEqual(cut.slice(-2), [8998, -2]);
+});
+
+test("a list makes its pieces' rows only as far as it takes them, counting the rest, and tells the piece it cuts through whether its last line is left out", () => {
+  /** @type {[string, number, boolean][]} */
+  const asked = [];
+  /**
+   * @param {string} name
+   * @param {number} count
+   * @param {number} last where its last line's row is
+   * @returns {import("../herdr/mods/forgerdr/round.js").ListPiece<string>}
+   */
+  const piece = (name, count, last) => ({
+    count,
+    last,
+    rows: (take, cut) => {
+      asked.push([name, take, cut]);
+      return Array.from({ length: take }, (_, index) => `${name}${index}`);
+    },
+  });
+  /** @param {number} last the middle piece's */
+  const rows = (last) =>
+    capPieces(
+      [piece("a", 8000, 7999), piece("b", 1500, last), piece("c", 2000, 1999)],
+      (left) => `${left} more`,
+    );
+  const cut = rows(1499);
+  deepStrictEqual(asked, [
+    ["a", 8000, false],
+    ["b", 999, true],
+  ]);
+  strictEqual(cut.length, DIFF_LIMIT.rows);
+  deepStrictEqual(cut.slice(-2), ["b998", "2501 more"]);
+  // Only rows under its last line are left out: none of its lines is.
+  asked.length = 0;
+  rows(998);
+  deepStrictEqual(asked.at(1), ["b", 999, false]);
+});
+
+test("a diff's pieces make no more of its lines' rows than the list takes, with comments under them too, and count the rest", () => {
+  const { files } = madeUpDiff([20_000]);
+  const [file] = files;
+  /** @param {Map<string, ReturnType<typeof draft>[]>} placed */
+  const made = (placed) => {
+    let lines = 0;
+    const rows = capPieces(
+      diffPieces(
+        files,
+        { collapsed: new Set(), composing: null, outdated: [], placed },
+        {
+          hunk: (row) => row.kind,
+          line: (row) => {
+            lines += 1;
+            return row.kind;
+          },
+          other: (row) =>
+            row.kind === "comments"
+              ? row.comments.map(() => row.kind)
+              : [row.kind],
+        },
+      ),
+      (left) => `${left} more`,
+    );
+    return { last: rows.at(-1), lines };
+  };
+  // The file's head and its hunk's, then lines up to the row the note takes.
+  deepStrictEqual(made(new Map()), {
+    last: "11003 more",
+    lines: DIFF_LIMIT.rows - 3,
+  });
+  const comment = draft({ id: "c1", path: file.path });
+  deepStrictEqual(
+    made(
+      new Map([
+        [placeKey(file.path, "new", 50), [comment]],
+        [placeKey(file.path, "new", 15_000), [comment, comment]],
+      ]),
+    ),
+    { last: "11006 more", lines: DIFF_LIMIT.rows - 4 },
+  );
 });
 
 // 93 files of 176 lines and one of 213: 16,581 lines in 94 files, none long enough to start folded.
@@ -1045,6 +1192,119 @@ test("a checkout with a huge diff draws no more rows than the list takes, the la
       false,
     ],
   );
+});
+
+test("a hunk the list's cap cuts short offers no discard, on its head or its lines shown, as lines never shown would go too; its file's stays", () => {
+  const rows = panelRows(
+    view({ loaded: new Map([[API, { diff: HUGE, error: "" }]]) }),
+  );
+  const shown = rows.filter((row) => row.kind === "line");
+  const cut = shown.at(-1)?.hunk;
+  ok(cut !== undefined && !shown.some((row) => row.line === cut.lines.at(-1)));
+  const first = rows.findIndex(
+    (row) => row.kind === "line" && row.hunk === cut,
+  );
+  const ofCut = [
+    rows[first - 1],
+    ...rows.filter((row) => row.kind === "line" && row.hunk === cut),
+  ];
+  strictEqual(ofCut[0].kind, "hunk");
+  ok(ofCut.length > 1);
+  ok(ofCut.every((row) => discardOf(row) === null));
+  const file = rows.findLast((row) => row.kind === "file");
+  strictEqual(discardOf(file)?.hunk, null);
+  ok(file?.kind === "file" && file.file.hunks.includes(cut));
+  // The hunks shown whole still offer themselves.
+  const whole = rows.find((row) => row.kind === "line");
+  strictEqual(discardOf(whole)?.hunk, whole?.hunk);
+});
+
+test("the panel lists for colours the hunks its rows show, by each one's first line, and every hunk of a file folded; not one past the list's cap, which cannot show", () => {
+  const hunks = DIFF.files.flatMap((file) => file.hunks);
+  /** @param {ReturnType<typeof panelRows>} rows */
+  const listed = (rows) =>
+    rows
+      .flatMap(listedSpots)
+      .map(({ hunk, path, scope }) => [hunks.indexOf(hunk), path, scope]);
+  const [first, second] = DIFF.files;
+  deepStrictEqual(listed(panelRows(view())), [
+    [0, first.path, API],
+    [1, second.path, API],
+  ]);
+  const folded = new Map([[`${API}\n${first.path}`, true]]);
+  deepStrictEqual(listed(panelRows(view({ folds: folded }))), [
+    [0, first.path, API],
+    [1, second.path, API],
+  ]);
+  // Its spots say no line: colouring a folded file's hunks starts from their first.
+  ok(
+    panelRows(view({ folds: folded }))
+      .flatMap(listedSpots)
+      .every((spot) => spot.at === undefined),
+  );
+  const huge = panelRows(
+    view({ loaded: new Map([[API, { diff: HUGE, error: "" }]]) }),
+  );
+  const shown = new Set(
+    huge.flatMap((row) => (row.kind === "line" ? [row.hunk] : [])),
+  );
+  deepStrictEqual(
+    huge.flatMap(listedSpots).map(({ hunk }) => hunk),
+    [...shown],
+  );
+  ok(shown.size < HUGE.files.length);
+});
+
+test("a hunk whose last line is the list's last row offers its discard when nothing follows; with rows after, which the note counts, it offers none", () => {
+  // A repository, a checkout, the file's head and its hunk's, then its lines: 9,000 rows, the last one a line.
+  const diff = madeUpDiff([DIFF_LIMIT.rows - 4]);
+  const [file] = diff.files;
+  const folds = new Map([[`${API}\n${file.path}`, false]]);
+  const loaded = new Map([[API, { diff, error: "" }]]);
+  const alone = panelRows(
+    view({
+      folds,
+      loaded,
+      tree: [
+        {
+          name: "api",
+          repo: API,
+          worktrees: [
+            {
+              branch: "develop",
+              files: 1,
+              main: true,
+              submodules: [],
+              top: API,
+            },
+          ],
+        },
+      ],
+    }),
+  );
+  strictEqual(alone.length, DIFF_LIMIT.rows);
+  strictEqual(alone.at(-1)?.kind, "line");
+  ok(alone.every((row) => row.kind !== "note"));
+  const [hunk] = file.hunks;
+  ok(
+    alone
+      .filter((row) => row.kind === "hunk" || row.kind === "line")
+      .every((row) => discardOf(row)?.hunk === hunk),
+  );
+  // Four rows after it: the list ends a row before its last line, in a note that counts that line and them.
+  const followed = panelRows(view({ folds, loaded }));
+  strictEqual(followed.length, DIFF_LIMIT.rows);
+  const note = followed.at(-1);
+  strictEqual(
+    note?.kind === "note" ? note.words : "",
+    "5 more rows not shown: fold files or checkouts to see the rest",
+  );
+  ok(
+    followed
+      .filter((row) => row.kind === "hunk" || row.kind === "line")
+      .every((row) => discardOf(row) === null),
+  );
+  strictEqual(discardOf(followed[2])?.file, file);
 });
 
 test("a file of more than a thousand lines starts folded and says why; unfolded by hand it shows its lines, folded by hand it says nothing", () => {
@@ -1210,6 +1470,11 @@ test("a hunk's head and its lines carry the hunk they are of", () => {
         : row.kind,
     ),
     ["file", 0, 0, 0, 0, 0, "file", 1, 1],
+  );
+  // A line's row knows where its line is in its hunk: its colours start from there.
+  deepStrictEqual(
+    rows.flatMap((row) => (row.kind === "line" ? [row.at] : [])),
+    [0, 1, 2, 3, 0],
   );
 });
 
@@ -1479,6 +1744,13 @@ test("a file the IDE holds unsaved is not discarded: the dialog says to save or 
   });
 });
 
+test("a discard said yes to is refused in the same words when the IDE came to hold its file unsaved meanwhile; unknown, it goes", () => {
+  const asked = discardAsk(fileDiscard(), { agent: null, unsaved: true });
+  strictEqual(discardRefusal(true), "refused" in asked ? asked.refused : null);
+  strictEqual(discardRefusal(false), null);
+  strictEqual(discardRefusal(null), null);
+});
+
 test("the IDE holds a file unsaved when its ttt on the file's checkout lists it; unknown when that ttt was not read", () => {
   const file = `${API}/src/total.js`;
   strictEqual(heldUnsaved(null, file), false);
@@ -1559,4 +1831,766 @@ test("a discard done says what went and where its copy is", () => {
     discardDone(fileDiscard({ hunk: DIFF.files[0].hunks[0] }), kept),
     `Discarded a hunk of src/total.js: a copy is in ${kept}`,
   );
+});
+
+test("a line's row carries its hunk, which its syntax colours are read with", () => {
+  const lines = panelRows(view()).filter((row) => row.kind === "line");
+  strictEqual(lines.length, 5);
+  for (const row of lines) strictEqual(row.hunk.lines.includes(row.line), true);
+});
+
+// The syntax colours of the diff lists (highlight.js): a diff of two JavaScript files and a text file, read as Changes
+// and the Git panel read one.
+/** @param {string} [changed] the first hunk's added line */
+const colourDiff = (changed = "+  sum += price * count;") =>
+  parseDiff(
+    [
+      "diff --git a/src/total.js b/src/total.js",
+      "--- a/src/total.js",
+      "+++ b/src/total.js",
+      "@@ -1,3 +1,3 @@ export const total = (lines) => {",
+      " let sum = 0;",
+      "-  sum += price;",
+      changed,
+      "@@ -20,2 +20,2 @@",
+      "-/* the old rate",
+      "+/* the new rate",
+      "diff --git a/notes.txt b/notes.txt",
+      "--- a/notes.txt",
+      "+++ b/notes.txt",
+      "@@ -1 +1 @@",
+      "-const plain = 1;",
+      "+const plain = 2;",
+      "diff --git a/src/refund.js b/src/refund.js",
+      "new file mode 100644",
+      "--- /dev/null",
+      "+++ b/src/refund.js",
+      "@@ -0,0 +1 @@",
+      "+export const refund = 1;",
+    ].join("\n"),
+  );
+
+/**
+ * Each line's spot, as a list's rows give them: the hunk it is in, its file's path and the checkout's folder.
+ * @param {ReturnType<typeof colourDiff>} diff
+ * @param {string} [scope]
+ */
+const spotsOf = (diff, scope = API) =>
+  diff.files.flatMap((file) =>
+    file.hunks.flatMap((hunk) =>
+      hunk.lines.map(() => ({ hunk, path: file.path, scope })),
+    ),
+  );
+
+test("a window's colours are kept under its language and its lines, all its runs depend on: read again unchanged it keeps its key, wherever it is; changed, on another side or in another language it takes another", () => {
+  /** @param {{ hunk: object, path: string, scope: string }} spot */
+  const keyOf = (spot) => hunkWindows(spot).at(0)?.key;
+  const [first] = spotsOf(colourDiff());
+  const [again] = spotsOf(colourDiff());
+  notStrictEqual(first.hunk, again.hunk);
+  strictEqual(keyOf(again), keyOf(first));
+  strictEqual(keyOf(first), windowKey(LANGUAGE.javascript, first.hunk.lines));
+  strictEqual(
+    keyOf({ ...first, path: "src/other.js", scope: WEB }),
+    keyOf(first),
+  );
+  const [changed] = spotsOf(colourDiff("+  sum += price * rate;"));
+  notStrictEqual(keyOf(changed), keyOf(first));
+  // The same text on another side is another window.
+  const [moved] = spotsOf(colourDiff("-  sum += price * count;"));
+  notStrictEqual(keyOf(moved), keyOf(first));
+  notStrictEqual(keyOf({ ...first, path: "src/total.ts" }), keyOf(first));
+  notStrictEqual(keyOf(first), COLOURING.loadKey);
+});
+
+test("the rows whose hunks are coloured first are those on screen, then a few after them, within the list", () => {
+  const tops = topsOf(Array.from({ length: 200 }, () => 20));
+  deepStrictEqual(colourRange(tops, 100, 200), {
+    end: 16 + COLOURING.aheadRows,
+    start: 5,
+  });
+  deepStrictEqual(colourRange(tops, 3900, 200), { end: 200, start: 195 });
+  deepStrictEqual(colourRange([], 0, 300), { end: 0, start: 0 });
+});
+
+test("the hunks coloured next are those of the rows given, in order, each once, none coloured or given up on, none with no grammar, a few at a time", () => {
+  const spots = spotsOf(colourDiff());
+  const [total, comment, , refund] = [
+    ...new Set(spots.map(({ hunk }) => hunk)),
+  ];
+  const hunksOf = (/** @type {{ spot: { hunk: object } }[]} */ jobs) =>
+    jobs.map(({ spot }) => spot.hunk);
+  deepStrictEqual(hunksOf(windowsToColour(spots, hunkWindows, () => false)), [
+    total,
+    comment,
+    refund,
+  ]);
+  const [done] = hunkWindows({
+    hunk: comment,
+    path: "src/total.js",
+    scope: API,
+  });
+  deepStrictEqual(
+    hunksOf(windowsToColour(spots, hunkWindows, ({ key }) => key === done.key)),
+    [total, refund],
+  );
+  const many = Array.from({ length: COLOURING.perTick + 3 }, (_, index) => ({
+    hunk: {
+      header: `@@ -${index} +${index} @@`,
+      lines: [{ kind: LINE_KIND.add, new: 1, old: null, text: "const n = 1;" }],
+    },
+    path: "src/many.js",
+    scope: API,
+  }));
+  let asked = 0;
+  deepStrictEqual(
+    hunksOf(
+      windowsToColour(many, hunkWindows, () => {
+        asked += 1;
+        return false;
+      }),
+    ),
+    many.slice(0, COLOURING.perTick).map(({ hunk }) => hunk),
+  );
+  // Enough found, the rest are not looked at.
+  strictEqual(asked, COLOURING.perTick);
+});
+
+/**
+ * A new TypeScript file of two hundred lines, one hunk, several times longer than its language reads in one go.
+ * @param {string} [path]
+ */
+const newFile = (path = "src/rates.ts") =>
+  parseDiff(
+    [
+      `diff --git a/${path} b/${path}`,
+      "new file mode 100644",
+      "--- /dev/null",
+      `+++ b/${path}`,
+      "@@ -0,0 +1,200 @@",
+      ...Array.from(
+        { length: 200 },
+        (_, index) =>
+          `+export const rate${index} = scale("${"x".repeat(100)}", ${index});`,
+      ),
+    ].join("\n"),
+  );
+
+/**
+ * How long each side of some of a hunk's lines is, as Prism reads it: context and removed lines, context and added.
+ * @param {import("../herdr/mods/forgerdr/round.js").DiffLine[]} lines
+ */
+const sideLengths = (lines) =>
+  [LINE_KIND.add, LINE_KIND.del].map(
+    (other) =>
+      lines
+        .filter((line) => line.kind !== other)
+        .map((line) => line.text)
+        .join("\n").length,
+  );
+
+test("a hunk too long for one read is cut into windows at its lines, each side of each within its language's limit, each kept under its own lines and knowing where it starts", () => {
+  const [spot] = spotsOf(newFile());
+  const windows = hunkWindows(spot);
+  ok(windows.length > COLOURING.perTick);
+  deepStrictEqual(
+    windows.flatMap(({ lines }) => lines),
+    spot.hunk.lines,
+  );
+  let start = 0;
+  for (const window of windows) {
+    const { key, lines } = window;
+    strictEqual(window.start, start);
+    start += lines.length;
+    strictEqual(key, windowKey(LANGUAGE.typescript, lines));
+    ok(
+      sideLengths(lines).every(
+        (length) => length <= SYNTAX_LIMIT.typescript.sideChars,
+      ),
+    );
+  }
+  // Read again unchanged, the same windows under the same keys.
+  const [again] = spotsOf(newFile());
+  deepStrictEqual(
+    hunkWindows(again).map(({ key }) => key),
+    windows.map(({ key }) => key),
+  );
+  // Both sides count: removed lines fill the old one, added lines the new one.
+  const swapped = parseDiff(
+    [
+      "diff --git a/src/rates.ts b/src/rates.ts",
+      "--- a/src/rates.ts",
+      "+++ b/src/rates.ts",
+      "@@ -1,60 +1,60 @@",
+      ...Array.from(
+        { length: 60 },
+        (_, index) => `-const old${index} = "${"o".repeat(90)}";`,
+      ),
+      ...Array.from(
+        { length: 60 },
+        (_, index) => `+const new${index} = "${"n".repeat(90)}";`,
+      ),
+    ].join("\n"),
+  );
+  const [both] = spotsOf(swapped);
+  const cut = hunkWindows(both);
+  ok(cut.length > 1);
+  for (const { lines } of cut)
+    ok(
+      sideLengths(lines).every(
+        (length) => length <= SYNTAX_LIMIT.typescript.sideChars,
+      ),
+    );
+  // A hunk that fits is one window of all its lines; a line too long for Prism, which reads it empty, takes no room.
+  const [small] = spotsOf(colourDiff());
+  deepStrictEqual(hunkWindows(small), [
+    {
+      key: windowKey(LANGUAGE.javascript, small.hunk.lines),
+      lines: small.hunk.lines,
+      start: 0,
+    },
+  ]);
+  const long = "x".repeat(SYNTAX_LIMIT.typescript.lineChars + 1);
+  const blobs = {
+    ...small,
+    hunk: {
+      header: "@@ -0,0 +1,8 @@",
+      lines: Array.from({ length: 8 }, () => ({
+        kind: LINE_KIND.add,
+        new: 1,
+        old: null,
+        text: long,
+      })),
+    },
+  };
+  strictEqual(hunkWindows(blobs).length, 1);
+  // A file with no grammar has none.
+  deepStrictEqual(hunkWindows({ ...small, path: "notes.txt" }), []);
+});
+
+/**
+ * A stand-in for herdr's timer context and its tasks: each task runs at once up to its first wait, and one that throws
+ * stops there, as one herdr interrupts does: nothing after the throw runs, nothing catches it. settled() waits for the
+ * ones started; notified() tells how often the timer or a task redrew, spawned() how many tasks started.
+ * @param {number} [dying] how many of the tasks' redraws are cut short, the first ones
+ */
+const tasks = (dying = 0) => {
+  /** @type {Promise<unknown>[]} */
+  const started = [];
+  let notified = 0;
+  let spawned = 0;
+  let left = dying;
+  return {
+    cx: {
+      notify: () => {
+        notified += 1;
+      },
+      spawn: (/** @type {(task: object) => Promise<void>} */ body) => {
+        spawned += 1;
+        started.push(
+          body({
+            notify: () => {
+              if (left > 0) {
+                left -= 1;
+                throw new Error("interrupted");
+              }
+              notified += 1;
+            },
+            sleep: async () => {},
+          }).catch(() => {}),
+        );
+      },
+    },
+    notified: () => notified,
+    settled: () => Promise.all(started.splice(0)),
+    spawned: () => spawned,
+  };
+};
+
+/** Lets the tasks started run up to their next wait on something still pending. */
+const turn = () => new Promise((resolve) => setImmediate(resolve));
+
+/**
+ * A tokenizer that counts the windows it is given and is cut short on the ones it is told, and its load, which counts
+ * how often it is loaded.
+ * @param {Set<object>} [cut] the first lines of the windows herdr interrupts
+ */
+const counting = (cut = new Set()) => {
+  /** @type {object[]} */
+  const given = [];
+  let loads = 0;
+  const tokenize = (
+    /** @type {import("../herdr/mods/forgerdr/syntax.js").Language} */ language,
+    /** @type {import("../herdr/mods/forgerdr/round.js").DiffLine[]} */ lines,
+    /** @type {(where: string, error: unknown) => void} */ report,
+  ) => {
+    given.push(lines);
+    if (cut.has(lines.at(0))) throw new Error("interrupted");
+    return tokenizeHunk(language, lines, report);
+  };
+  return {
+    given,
+    load: async () => {
+      loads += 1;
+      return tokenize;
+    },
+    loads: () => loads,
+    tokenize,
+  };
+};
+
+/** A reporter that keeps where it was told something went wrong. */
+const told = () => {
+  /** @type {string[]} */
+  const where = [];
+  return { report: (/** @type {string} */ at) => where.push(at), where };
+};
+
+test("a hunk on screen draws plain until its colours are ready, then in its runs; the text file stays plain", async () => {
+  const { cx, notified, settled } = tasks();
+  const { report, where } = told();
+  // The tokenizer the panels load, by its own import.
+  const colours = colourer(report);
+  const spots = spotsOf(colourDiff());
+  colours.follow(spots);
+  const [sum] = spots[0].hunk.lines;
+  strictEqual(colours.runsOf(sum), undefined);
+  colours.tick(cx, spots);
+  await settled();
+  deepStrictEqual(colours.runsOf(sum), [
+    { kind: SYNTAX_KIND.keyword, text: "let" },
+    { kind: SYNTAX_KIND.plain, text: " sum " },
+    { kind: SYNTAX_KIND.operator, text: "=" },
+    { kind: SYNTAX_KIND.plain, text: " " },
+    { kind: SYNTAX_KIND.number, text: "0" },
+    { kind: SYNTAX_KIND.punctuation, text: ";" },
+  ]);
+  // A block comment opened on a line of its own is read whole, on each side.
+  deepStrictEqual(
+    spots[3].hunk.lines.map((line) => colours.runsOf(line)),
+    [
+      [{ kind: SYNTAX_KIND.comment, text: "/* the old rate" }],
+      [{ kind: SYNTAX_KIND.comment, text: "/* the new rate" }],
+    ],
+  );
+  strictEqual(colours.runsOf(spots[5].hunk.lines[0]), undefined);
+  strictEqual(notified(), 3);
+  deepStrictEqual(where, []);
+});
+
+test("a hunk is coloured once: read again unchanged it keeps its colours, and its old lines lose theirs; changed it is coloured anew, no longer listed it is forgotten", async () => {
+  const { cx, settled } = tasks();
+  const { given, load, loads } = counting();
+  const colours = colourer(told().report, load);
+  const first = spotsOf(colourDiff());
+  colours.follow(first);
+  strictEqual(loads(), 0);
+  colours.tick(cx, first);
+  // A second look while the first batch is at work starts no other.
+  colours.tick(cx, first);
+  await settled();
+  strictEqual(given.length, 3);
+  const again = spotsOf(colourDiff());
+  colours.follow(again);
+  notStrictEqual(colours.runsOf(again[0].hunk.lines[0]), undefined);
+  // The lines it replaced are let go.
+  strictEqual(colours.runsOf(first[0].hunk.lines[0]), undefined);
+  colours.tick(cx, again);
+  await settled();
+  strictEqual(given.length, 3);
+  const changed = spotsOf(colourDiff("+  sum += price * rate;"));
+  colours.follow(changed);
+  strictEqual(colours.runsOf(changed[0].hunk.lines[0]), undefined);
+  notStrictEqual(colours.runsOf(changed[3].hunk.lines[0]), undefined);
+  colours.tick(cx, changed);
+  await settled();
+  deepStrictEqual(given.slice(3), [changed[0].hunk.lines]);
+  // Gone from the list, then back: coloured again.
+  colours.follow([]);
+  const back = spotsOf(colourDiff());
+  colours.follow(back);
+  strictEqual(colours.runsOf(back[0].hunk.lines[0]), undefined);
+  // The tokenizer was loaded once, for the first hunk coloured.
+  strictEqual(loads(), 1);
+});
+
+test("a diff read again while its hunks are being coloured takes their colours as they land, with no second colouring", async () => {
+  const { cx, notified, settled } = tasks();
+  const { given, load } = counting();
+  const colours = colourer(told().report, load);
+  const first = spotsOf(colourDiff());
+  colours.follow(first);
+  colours.tick(cx, first);
+  const again = spotsOf(colourDiff());
+  colours.follow(again);
+  await settled();
+  notStrictEqual(colours.runsOf(again[0].hunk.lines[0]), undefined);
+  notStrictEqual(colours.runsOf(again[3].hunk.lines[0]), undefined);
+  // The next look finds nothing left to do.
+  const before = notified();
+  colours.tick(cx, again);
+  await settled();
+  strictEqual(notified(), before);
+  strictEqual(given.length, 3);
+});
+
+test("the same lines listed in two checkouts are coloured once, and show in both", async () => {
+  const { cx, settled } = tasks();
+  const { given, load } = counting();
+  const colours = colourer(told().report, load);
+  const api = spotsOf(colourDiff());
+  const web = spotsOf(colourDiff(), WEB);
+  colours.follow([...api, ...web]);
+  colours.tick(cx, api);
+  await settled();
+  strictEqual(given.length, 3);
+  notStrictEqual(colours.runsOf(web[0].hunk.lines[0]), undefined);
+  deepStrictEqual(
+    colours.runsOf(web[3].hunk.lines[0]),
+    colours.runsOf(api[3].hunk.lines[0]),
+  );
+  colours.tick(cx, web);
+  await settled();
+  strictEqual(given.length, 3);
+});
+
+test("two windows alike in a key's print but not in its text are coloured each on its own", async () => {
+  /** @param {string} letter */
+  const newFileOf = (letter) =>
+    Array.from(
+      { length: 10 },
+      (_, index) =>
+        `+const value${index} = "${index === 2 ? letter : "x"}${"y".repeat(20)}";`,
+    );
+  const diff = parseDiff(
+    ["a", "b"]
+      .flatMap((name) => [
+        `diff --git a/src/${name}.js b/src/${name}.js`,
+        "new file mode 100644",
+        "--- /dev/null",
+        `+++ b/src/${name}.js`,
+        "@@ -0,0 +1,10 @@",
+        ...newFileOf(name),
+      ])
+      .join("\n"),
+  );
+  const [a, b] = diff.files.map((file) => fileSpots([file], API)[0]);
+  const [aKey, bKey] = [a, b].map((spot) => hunkWindows(spot)[0].key);
+  notStrictEqual(aKey, bKey);
+  strictEqual(keyPrint(aKey), keyPrint(bKey));
+  const { cx, settled } = tasks();
+  const { given, load } = counting();
+  const colours = colourer(told().report, load);
+  colours.follow([a, b]);
+  colours.tick(cx, [a]);
+  await settled();
+  colours.tick(cx, [b]);
+  await settled();
+  deepStrictEqual(given, [a.hunk.lines, b.hunk.lines]);
+  const [, , changed] = b.hunk.lines;
+  strictEqual(
+    colours
+      .runsOf(changed)
+      ?.map(({ text }) => text)
+      .join(""),
+    changed.text,
+  );
+});
+
+test("a hunk whose colouring herdr cut short draws plain from then on, and the hunks after it are still coloured", async () => {
+  const { cx, settled } = tasks();
+  const spots = spotsOf(colourDiff());
+  const [total, comment] = [spots[0].hunk, spots[3].hunk];
+  const { given, load } = counting(new Set([total.lines[0]]));
+  const { report, where } = told();
+  const colours = colourer(report, load);
+  colours.follow(spots);
+  colours.tick(cx, spots);
+  await settled();
+  // The task died in the first hunk: its marker is still set, and nothing after it ran.
+  deepStrictEqual(given, [total.lines]);
+  strictEqual(colours.runsOf(comment.lines[0]), undefined);
+  colours.tick(cx, spots);
+  await settled();
+  strictEqual(colours.runsOf(total.lines[0]), undefined);
+  notStrictEqual(colours.runsOf(comment.lines[0]), undefined);
+  deepStrictEqual(where, ["syntax: a try was cut short"]);
+  colours.tick(cx, spots);
+  await settled();
+  strictEqual(given.filter((lines) => lines[0] === total.lines[0]).length, 1);
+  // Read again, the same hunk stays plain.
+  const again = spotsOf(colourDiff());
+  colours.follow(again);
+  colours.tick(cx, again);
+  await settled();
+  strictEqual(colours.runsOf(again[0].hunk.lines[0]), undefined);
+  strictEqual(
+    given.filter((lines) => lines[0] === again[0].hunk.lines[0]).length,
+    0,
+  );
+});
+
+test("the keys of a hunk's windows are together about as long as its text, never its text once a window; an unchanged window of a changed hunk keeps its key", () => {
+  const [spot] = spotsOf(newFile());
+  const windows = hunkWindows(spot);
+  const keys = windows.reduce((sum, { key }) => sum + key.length, 0);
+  const overhead = `${LANGUAGE.typescript}\n`.length;
+  ok(keys <= hunkFile(spot.hunk).length + windows.length * overhead);
+  // Its last line changed, the windows before the last keep their keys.
+  const lines = spot.hunk.lines.map((line, index, all) =>
+    index === all.length - 1
+      ? { ...line, text: `${line.text} // changed` }
+      : line,
+  );
+  const changed = hunkWindows({ ...spot, hunk: { ...spot.hunk, lines } });
+  const before = windows.length - 1;
+  deepStrictEqual(
+    changed.slice(0, before).map(({ key }) => key),
+    windows.slice(0, before).map(({ key }) => key),
+  );
+  notStrictEqual(changed.at(-1)?.key, windows.at(-1)?.key);
+});
+
+test("a long hunk's windows are coloured from the row on screen: its own window first, then those of the rows given after it, then the rest from the first", () => {
+  const [spot] = spotsOf(newFile());
+  const windows = hunkWindows(spot);
+  /** @param {number} at */
+  const holding = (at) => windows.findLastIndex(({ start }) => start <= at);
+  const startsOf = (/** @type {{ start: number }[]} */ jobs) =>
+    jobs.map(({ start }) => start);
+  /** The windows given first, then the others from the first, as many as one look takes. @param {number[]} first */
+  const expected = (...first) =>
+    [...first, ...windows.keys().filter((index) => !first.includes(index))]
+      .slice(0, COLOURING.perTick)
+      .map((index) => windows[index].start);
+  const middle = holding(150);
+  ok(middle > 1 && middle + 1 < windows.length);
+  // One row on screen, in the middle of the file.
+  deepStrictEqual(
+    startsOf(windowsToColour([{ ...spot, at: 150 }], hunkWindows, () => false)),
+    expected(middle),
+  );
+  // The rows from there to the next window's first line and one past it.
+  const next = windows[middle + 1].start;
+  const rows = Array.from({ length: next - 149 }, (_, index) => ({
+    ...spot,
+    at: 150 + index,
+  }));
+  deepStrictEqual(
+    startsOf(windowsToColour(rows, hunkWindows, () => false)),
+    expected(middle, middle + 1),
+  );
+  // What is done is passed over, wherever it is.
+  deepStrictEqual(
+    startsOf(
+      windowsToColour(rows, hunkWindows, ({ start }) => start < next),
+    ).at(0),
+    next,
+  );
+});
+
+test("a spot in the middle of a 200-line new file colours its own window first", async () => {
+  const { cx, settled } = tasks();
+  const { given, load } = counting();
+  const colours = colourer(told().report, load);
+  const spots = spotsOf(newFile());
+  const { lines } = spots[0].hunk;
+  colours.follow(spots);
+  colours.tick(cx, [{ ...spots[0], at: 150 }]);
+  await settled();
+  ok(given.at(0)?.includes(lines[150]));
+  notStrictEqual(colours.runsOf(lines[150]), undefined);
+});
+
+test("a new file too long for one read is coloured a window at a time over several looks, each window within its language's limit, until every line is", async () => {
+  const { cx, settled } = tasks();
+  const { given, load } = counting();
+  const { report, where } = told();
+  const colours = colourer(report, load);
+  const spots = spotsOf(newFile());
+  const { lines } = spots[0].hunk;
+  colours.follow(spots);
+  colours.tick(cx, spots);
+  await settled();
+  strictEqual(given.length, COLOURING.perTick);
+  ok(lines.some((line) => colours.runsOf(line) === undefined));
+  colours.tick(cx, spots);
+  await settled();
+  ok(given.length > COLOURING.perTick);
+  deepStrictEqual(given.flat(), lines);
+  ok(
+    given.every((window) =>
+      sideLengths(window).every(
+        (length) => length <= SYNTAX_LIMIT.typescript.sideChars,
+      ),
+    ),
+  );
+  ok(
+    lines.every(
+      (line) => colours.runsOf(line)?.at(0)?.kind === SYNTAX_KIND.keyword,
+    ),
+  );
+  deepStrictEqual(where, []);
+});
+
+test("a window whose colouring herdr cut short draws plain from then on, and the other windows of its hunk are still coloured", async () => {
+  const { cx, settled } = tasks();
+  const spots = spotsOf(newFile());
+  const windows = hunkWindows(spots[0]);
+  const [first, dying, ...rest] = windows;
+  const { given, load } = counting(new Set([dying.lines[0]]));
+  const { report, where } = told();
+  const colours = colourer(report, load);
+  colours.follow(spots);
+  colours.tick(cx, spots);
+  await settled();
+  notStrictEqual(colours.runsOf(first.lines[0]), undefined);
+  strictEqual(colours.runsOf(dying.lines[0]), undefined);
+  for (let look = 0; look < windows.length; look += 1) {
+    colours.tick(cx, spots);
+    await settled();
+  }
+  ok(
+    [first, ...rest].every(({ lines }) =>
+      lines.every((line) => colours.runsOf(line) !== undefined),
+    ),
+  );
+  ok(dying.lines.every((line) => colours.runsOf(line) === undefined));
+  strictEqual(given.filter((lines) => lines[0] === dying.lines[0]).length, 1);
+  deepStrictEqual(where, ["syntax: a try was cut short"]);
+});
+
+test("the hunks of a file folded stay listed: its colours are kept, read again unchanged too, and show unfolded with no second colouring", async () => {
+  const { cx, settled } = tasks();
+  const { given, load } = counting();
+  const colours = colourer(told().report, load);
+  const diff = colourDiff();
+  const spots = spotsOf(diff);
+  colours.follow(fileSpots(diff.files, API));
+  colours.tick(cx, spots);
+  await settled();
+  const coloured = given.length;
+  // src/total.js folds: no line of it shows, its hunks are still listed, and the diff is read again meanwhile.
+  const again = colourDiff();
+  const [total, ...others] = again.files;
+  colours.follow(fileSpots(again.files, API));
+  colours.tick(cx, spotsOf({ files: others }));
+  await settled();
+  // Unfolded: its lines show their colours at once.
+  ok(
+    total.hunks.every((hunk) =>
+      hunk.lines.every((line) => colours.runsOf(line) !== undefined),
+    ),
+  );
+  colours.tick(cx, spotsOf(again));
+  await settled();
+  strictEqual(given.length, coloured);
+});
+
+test("the diffs' syntax colours are the IDE theme's, one for every kind of run but plain, which takes the text's", () => {
+  const source = readFileSync(
+    new URL("../herdr/mods/forgerdr/kit/tokens.js", import.meta.url),
+    "utf8",
+  );
+  const record = /export const SYNTAX = Object\.freeze\(\{([^}]*)\}\);/.exec(
+    source,
+  )?.[1];
+  strictEqual(typeof record, "string");
+  const copied = Object.fromEntries(
+    [...(record ?? "").matchAll(/(\w+): "(#[0-9a-f]{6})"/g)].map(
+      ([, kind, colour]) => [kind, colour],
+    ),
+  );
+  deepStrictEqual(
+    Object.keys(copied).sort(),
+    Object.values(SYNTAX_KIND)
+      .filter((kind) => kind !== SYNTAX_KIND.plain)
+      .sort(),
+  );
+  const { syntax } = JSON.parse(
+    readFileSync(
+      new URL("../herdr/ttt/themes/forge-night.json", import.meta.url),
+      "utf8",
+    ),
+  );
+  deepStrictEqual(
+    copied,
+    Object.fromEntries(
+      Object.keys(copied).map((kind) => [kind, syntax[kind]?.fg]),
+    ),
+  );
+});
+
+test("a task that dies after a hunk is coloured, before the next, leaves the rest to the next look", async () => {
+  const { cx, settled } = tasks(1);
+  const { load } = counting();
+  const colours = colourer(told().report, load);
+  const spots = spotsOf(colourDiff());
+  colours.follow(spots);
+  colours.tick(cx, spots);
+  await settled();
+  notStrictEqual(colours.runsOf(spots[0].hunk.lines[0]), undefined);
+  strictEqual(colours.runsOf(spots[3].hunk.lines[0]), undefined);
+  colours.tick(cx, spots);
+  await settled();
+  notStrictEqual(colours.runsOf(spots[3].hunk.lines[0]), undefined);
+  notStrictEqual(colours.runsOf(spots[7].hunk.lines[0]), undefined);
+});
+
+test("a try left marked died: a hunk's at once, as colouring one never waits; the tokenizer's load once it is overdue", () => {
+  const [spot] = spotsOf(colourDiff());
+  strictEqual(
+    diedTrying(
+      { at: 1000, key: windowKey(LANGUAGE.javascript, spot.hunk.lines) },
+      1000,
+    ),
+    true,
+  );
+  strictEqual(
+    diedTrying({ at: 1000, key: COLOURING.loadKey }, 1000 + COLOURING.loadMs),
+    false,
+  );
+  strictEqual(
+    diedTrying({ at: 1000, key: COLOURING.loadKey }, 1001 + COLOURING.loadMs),
+    true,
+  );
+});
+
+test("while the tokenizer loads, a look starts nothing more and gives up on nothing; loaded, the hunks colour", async () => {
+  const { cx, settled, spawned } = tasks();
+  const { report, where } = told();
+  const { tokenize } = counting();
+  /** @type {(value: typeof tokenize) => void} */
+  let arrive = () => {};
+  const loading = new Promise((resolve) => {
+    arrive = resolve;
+  });
+  const colours = colourer(report, () => loading);
+  const spots = spotsOf(colourDiff());
+  colours.follow(spots);
+  colours.tick(cx, spots);
+  await turn();
+  colours.tick(cx, spots);
+  strictEqual(spawned(), 1);
+  arrive(tokenize);
+  await settled();
+  notStrictEqual(colours.runsOf(spots[0].hunk.lines[0]), undefined);
+  deepStrictEqual(where, []);
+});
+
+test("a tokenizer that cannot load is reported, and that list's lines stay plain with no other try", async () => {
+  const { cx, settled, spawned } = tasks();
+  const { report, where } = told();
+  const colours = colourer(report, async () => {
+    throw new Error("no such module");
+  });
+  const spots = spotsOf(colourDiff());
+  colours.follow(spots);
+  colours.tick(cx, spots);
+  await settled();
+  deepStrictEqual(where, ["syntax: the tokenizer could not load"]);
+  strictEqual(colours.runsOf(spots[0].hunk.lines[0]), undefined);
+  colours.tick(cx, spots);
+  await settled();
+  strictEqual(spawned(), 1);
 });

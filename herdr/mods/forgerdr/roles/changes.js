@@ -1,10 +1,10 @@
 // The Changes panel, in the place of the app's own: everything the shown forge holds uncommitted, at once, folding by
-// repository, by checkout (the main one, each worktree, a submodule with changes) and by file, every file open, drawn as
-// the review round's diff is (design 06). The pointer over a line shows a +; a click there opens a field to comment on
-// it, as on a pull request. A comment is the human's own words and stays, through the panel shutting and the app
-// restarting, until it is discarded with its ✕ or sent: Send comments types every one of the forge's, in one prompt,
-// into the AI session picked from the forge's (a list to search), and only then are they gone. What comes of them is
-// talked over in that session.
+// repository, by checkout (the main one, each worktree, a submodule with changes) and by file, every file open but one
+// of more than a thousand lines, which starts folded and says why, drawn as the review round's diff is (design 06).
+// The pointer over a line shows a +; a click there opens a field to comment on it, as on a pull request. A comment is
+// the human's own words and stays, through the panel shutting and the app restarting, until it is discarded with its ✕
+// or sent: Send comments types every one of the forge's, in one prompt, into the AI session picked from the forge's (a
+// list to search), and only then are they gone. What comes of them is talked over in that session.
 // The list is a virtual one: only the rows on screen are drawn, whatever the diff's length. Its rows take no handler
 // of their own (gpui-kit refuses them there), so one click handler for the list tells the row by its key, and what
 // was pressed in it (a comment's ✕, a checkout's tools, a file's IDE button, the buttons of the field a comment is
@@ -14,7 +14,8 @@
 // IDE holds unsaved. Its yes comes back here, which holds what goes, and the panel runs it through forge-git.sh, which
 // keeps a copy first: the panel's head tells where, or the dialog what failed.
 // The session bar's copy reads the forge (bridges/changes.js), so this copy shows what it published and reads the diffs
-// of the checkouts unfolded here.
+// of the checkouts unfolded here. Their code is coloured by its syntax a few hunks at a time, those on screen first, in
+// tasks (highlight.js): a hunk draws plain until its colours are ready.
 
 // biome-ignore lint/style/useNodejsImportProtocol: the herdr runtime names its module "crypto", not "node:crypto"
 import { randomUUID } from "crypto";
@@ -60,9 +61,11 @@ import {
   discardAsk,
   discardDone,
   discardOf,
+  discardRefusal,
   fileKey,
   heldUnsaved,
   layoutRows,
+  listedSpots,
   matchSessions,
   openAtFirst,
   opensInIde,
@@ -87,6 +90,7 @@ import {
 } from "../changes.js";
 import { counted } from "../format.js";
 import { discardFailure, sessionsAt } from "../git-panel.js";
+import { colourer, colourRange } from "../highlight.js";
 import {
   IDE_LABEL,
   ideCheckoutAt,
@@ -112,7 +116,7 @@ import { emptyState } from "../kit/panels.js";
 import { diffLine, fileHeader, hunkHead } from "../kit/review.js";
 import { ICON, iconButton } from "../kit/sprites.js";
 import { fill, text, wrapped } from "../kit/text.js";
-import { tokens, withAlpha } from "../kit/tokens.js";
+import { DIM, tokens, withAlpha } from "../kit/tokens.js";
 import {
   codeRoom,
   lineSpot,
@@ -137,6 +141,7 @@ import { openGitAsk } from "./git-ask.js";
 /** @typedef {import("../changes.js").SessionOption} SessionOption */
 /** @typedef {import("../changes.js").ShownForge} ShownForge */
 /** @typedef {import("../changes.js").TreeRepo} TreeRepo */
+/** @typedef {import("../highlight.js").HunkSpot} HunkSpot */
 /** @typedef {import("./role.js").Role} Role */
 
 const LIST = "changes-rows";
@@ -149,7 +154,6 @@ const SYNC_EVERY = 500;
 const COMMENT = Object.freeze({ char: 7.5, frame: 80, least: 20 });
 // The panel's width before it is measured.
 const WIDTH = 368;
-const DIM = 0.45;
 // How many lines the field a comment is written in shows.
 const EDITOR_LINES = 4;
 // How often the panel looks at how far the list was scrolled, to pin the heads of where it is.
@@ -187,6 +191,16 @@ const storeSession = (terminal) => {
 const topsIn = (tree) => checkoutsOf(tree ?? []).map(({ top }) => top);
 
 /**
+ * Where a line's row shows its hunk and its line, for its colours; other rows show none.
+ * @param {PanelRow} row
+ * @returns {HunkSpot[]}
+ */
+const spotOf = (row) =>
+  row.kind === "line"
+    ? [{ at: row.at, hunk: row.hunk, path: row.path, scope: row.top }]
+    : [];
+
+/**
  * @param {AsyncContext} cx
  * @returns {Role}
  */
@@ -199,7 +213,7 @@ export const changes = (cx) => {
   let shutRepos = new Set();
   /** @type {Set<string>} the checkouts unfolded, by folder */
   let openTops = new Set();
-  /** @type {Map<string, boolean>} the files folded (true), by fileKey */
+  /** @type {Map<string, boolean>} the files folded (true) or unfolded by hand (false), by fileKey */
   let folds = new Map();
   /** @type {Map<string, Loaded>} by checkout folder */
   const loaded = new Map();
@@ -250,6 +264,7 @@ export const changes = (cx) => {
   /** @type {Map<string, number>} */
   let reach = new Map();
   const scroll = VirtualListScrollHandle.new();
+  const colours = colourer(logError);
   /** @type {number[]} the heads pinned over the list's top, by row index (changes.js pinnedHeads) */
   let pins = [];
 
@@ -295,6 +310,7 @@ export const changes = (cx) => {
         tree: treeNow() ?? [],
       });
       drawn = { key, rows, ...layoutRows(rows) };
+      colours.follow(rows.flatMap(listedSpots));
       reach = new Map(
         rows.flatMap((row) =>
           row.kind === "file"
@@ -331,7 +347,7 @@ export const changes = (cx) => {
   let seen = 0;
   // Whether the panel was on show at the last look.
   let shown = false;
-  /** @type {LoaderParts} */
+  /** @type {Omit<LoaderParts, "rest">} */
   const loader = {
     loaded,
     readDiff,
@@ -349,12 +365,14 @@ export const changes = (cx) => {
   const loading = checking()
     ? null
     : cx.spawn(async (task) => {
+        /** @type {LoaderParts} */
+        const reading = { ...loader, rest: () => task.sleep(0) };
         for (;;) {
           stale = false;
           const round = startRound(loader);
           // The task's context stays out of the loader's tries: it throws once the build reloads or the copy closes,
           // which is what ends this loop.
-          while (round !== null && (await readNext(round, loader)))
+          while (round !== null && (await readNext(round, reading)))
             task.notify();
           if (stale) continue;
           await new Promise((resolve) => {
@@ -416,12 +434,24 @@ export const changes = (cx) => {
         if (remake()) cx.notify();
       });
 
-  // The pinned heads follow the scroll: nothing tells when the list moved, so this looks, and redraws only when the
-  // heads to pin are others.
+  /** Colours the hunks on screen, and the ones just under them, while the panel shows. @param {AsyncContext} cx */
+  const colourShown = (cx) => {
+    if (drawn === null || panelOnShow() !== SIDE_PANEL.changes) return;
+    const { start, end } = colourRange(
+      drawn.tops,
+      scroll.offset().y,
+      scroll.viewport_size().height,
+    );
+    colours.tick(cx, drawn.rows.slice(start, end).flatMap(spotOf));
+  };
+
+  // The pinned heads and the syntax colours follow the scroll: nothing tells when the list moved, so this looks, and
+  // redraws only when the heads to pin are others; the colours redraw as they come.
   const pinning = checking()
     ? null
     : cx.timer.every(PIN_EVERY, (cx) => {
         if (repin()) cx.notify();
+        colourShown(cx);
       });
 
   /** Redraws after something the list is made of changed here. @param {Context} cx */
@@ -665,6 +695,20 @@ export const changes = (cx) => {
     );
 
   /**
+   * Says in the dialog why a discard does not go.
+   * @param {Discard} discard
+   * @param {string} why
+   */
+  const refuse = (discard, why) =>
+    openGitAsk({
+      failure: discardFailure(discard, why),
+      folder: discard.top,
+      kind: "failed",
+      retry: [],
+      space: "",
+    });
+
+  /**
    * Asks before a discard, or says why it is refused (changes.js discardAsk).
    * @param {Discard} discard
    * @param {ShownForge} forge
@@ -675,13 +719,7 @@ export const changes = (cx) => {
       unsaved: unsavedNow(discard),
     });
     if ("refused" in ask) {
-      openGitAsk({
-        failure: discardFailure(discard, ask.refused),
-        folder: discard.top,
-        kind: "failed",
-        retry: [],
-        space: "",
-      });
+      refuse(discard, ask.refused);
       return;
     }
     asked = { discard, id: randomUUID() };
@@ -700,12 +738,18 @@ export const changes = (cx) => {
   };
 
   /**
-   * Runs the discard the dialog said yes to: the panel's head tells where its copy went, the dialog why nothing went.
-   * The checkout is read again at once, as its watch may be one the app could not keep.
+   * Runs the discard the dialog said yes to, unless the IDE came to hold its file unsaved while it asked (changes.js
+   * discardRefusal): the panel's head tells where its copy went, the dialog why nothing went. The checkout is read
+   * again at once, as its watch may be one the app could not keep.
    * @param {Discard} discard
    * @param {AsyncContext} cx
    */
   const discardNow = (discard, cx) => {
+    const refused = discardRefusal(unsavedNow(discard));
+    if (refused !== null) {
+      refuse(discard, refused);
+      return;
+    }
     working += 1;
     failed = "";
     notice = "";
@@ -818,6 +862,7 @@ export const changes = (cx) => {
         diffLine({
           ...row.line,
           plus: `changes-plus-${row.key}`,
+          runs: colours.runsOf(row.line),
           shift: shownShift(
             shifts.get(fileKey(row.top, row.path)) ?? 0,
             reach.get(fileKey(row.top, row.path)) ?? 0,

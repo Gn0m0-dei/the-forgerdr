@@ -8,10 +8,11 @@ import { forgeTree, groupForges } from "./forges.js";
 import { FORGE_LABEL, parentOf } from "./lanes.js";
 import {
   anchorComments,
-  capRows,
-  diffRows,
+  capPieces,
+  diffPieces,
   FILE_STATUS,
   LINE_KIND,
+  madePiece,
   moreNote,
   parseDiff,
   plain,
@@ -307,6 +308,8 @@ export const checkoutsToRead = (tops, openTops, loaded, at) =>
  * @property {(top: string) => Promise<string>} readDiff a checkout's diff, as git prints it
  * @property {() => void} remake makes the list again, with what was read
  * @property {ReportError} report
+ * @property {() => Promise<void>} rest lets the app draw and take input: the loader task's sleep, which throws once the
+ *   copy closes
  */
 
 /**
@@ -330,14 +333,15 @@ export const startRound = ({ loaded, readForge, report }) => {
 /**
  * Reads the round's next checkout, asked again after every read: the human folds, unfolds and hides the panel
  * meanwhile. A diff git cannot give is kept as why, for its checkout to tell; any other throw is a fault of the panel's
- * own: logged, it ends the round.
+ * own: logged, it ends the round. The app draws and takes input between the diff's parse and the list's remake: at the
+ * bridge's cap, each takes a good part of what herdr lets a call run.
  * @param {Round} round
  * @param {LoaderParts} parts
  * @returns {Promise<boolean>} whether it read one
  */
 export const readNext = async (
   { at, tops },
-  { loaded, readDiff, remake, report, toRead },
+  { loaded, readDiff, remake, report, rest, toRead },
 ) => {
   try {
     const top = toRead(tops, at).at(0);
@@ -348,6 +352,14 @@ export const readNext = async (
       loaded.set(top, { at, diff: null, error: String(error) });
       report("changes: a diff could not be read", error);
     }
+  } catch (error) {
+    report("changes: the loader", error);
+    return false;
+  }
+  // The read is kept before the wait, so what comes meanwhile is newer than it. Out of the tries: the wait throws once
+  // the copy closes, which ends the loader's task.
+  await rest();
+  try {
     remake();
     return true;
   } catch (error) {
@@ -518,6 +530,13 @@ export const shownForge = (spaces, git, folders) => {
 /** @typedef {import("./round.js").FileStatus} FileStatus */
 /** @typedef {import("./round.js").Hunk} Hunk */
 /** @typedef {import("./round.js").ParsedDiff} ParsedDiff */
+/** @template R @typedef {import("./round.js").ListPiece<R>} ListPiece */
+/** @typedef {import("./highlight.js").HunkSpot} HunkSpot */
+/**
+ * @template {import("./round.js").LineComment} T
+ * @template R
+ * @typedef {import("./round.js").RowMaker<T, R>} RowMaker
+ */
 /** @typedef {import("./git-panel.js").FailureLine} FailureLine */
 /** @typedef {import("./git-panel.js").FailureText} FailureText */
 /** @typedef {import("./ide.js").IdeOn} IdeOn */
@@ -547,14 +566,14 @@ export const ROW_HEIGHT = Object.freeze({
 
 /**
  * A row of the panel's one list. A file's, a hunk's and a line's carry what a right click on them throws away, none
- * when they offer nothing (discardOf).
+ * when they offer nothing (discardOf); a line's, its hunk, which its syntax colours are read with (highlight.js).
  * @typedef {{ key: string, height: number } & (
  *   { kind: "repo", name: string, files: number, open: boolean }
  *   | { kind: "checkout", checkout: Checkout, comments: number, open: boolean }
  *   | { kind: "note", words: string, failed: boolean }
  *   | { kind: "file", top: string, file: DiffFile, comments: number, open: boolean, discard: Discard | null }
  *   | { kind: "hunk", header: string, discard: Discard | null }
- *   | { kind: "line", top: string, path: string, line: DiffLine, discard: Discard | null }
+ *   | { kind: "line", top: string, path: string, line: DiffLine, hunk: Hunk, at: number, discard: Discard | null }
  *   | { kind: "comment", comment: ChangeComment, outdated: boolean, away: boolean }
  *   | { kind: "writing", id: string | null })} PanelRow
  */
@@ -653,158 +672,183 @@ const hunkDiscard = (top, file, hunk, { files, cut }) => {
 };
 
 /**
- * An unfolded checkout's rows: its diff, file by file, with the comments under their lines; the ones whose line the
- * diff no longer shows first.
+ * An unfolded checkout's rows, as pieces of the panel's list: its diff, file by file, with the comments under their
+ * lines; the ones whose line the diff no longer shows first.
  * @param {Checkout} checkout
  * @param {PanelView} view
- * @returns {PanelRow[]}
+ * @returns {ListPiece<PanelRow>[]}
  */
-const checkoutRows = ({ top }, view) => {
+const checkoutPieces = ({ top }, view) => {
   const read = view.loaded.get(top);
-  if (read === undefined) return [noteRow(top, "reading its changes…")];
-  if (read.diff === null) return [noteRow(top, read.error, true)];
-  const { files, cut, missing } = read.diff;
+  if (read === undefined)
+    return [madePiece([noteRow(top, "reading its changes…")])];
+  if (read.diff === null) return [madePiece([noteRow(top, read.error, true)])];
+  const { diff } = read;
+  const { files, cut, missing } = diff;
   const mine = view.comments.filter((comment) => comment.top === top);
   const anchored = anchorComments(files, mine);
-  const rows = diffRows(files, {
-    collapsed: new Set(
-      files
-        .filter((file) => isFolded(view.folds, top, file))
-        .map((file) => file.path),
-    ),
-    composing: view.composing?.top === top ? view.composing : null,
-    outdated: anchored.outdated,
-    placed: anchored.placed,
-  });
+  /** @param {{ kind: string, key: string }} row */
+  const keyOf = (row) => `${row.kind}:${top}:${row.key}`;
+  /** @type {RowMaker<ChangeComment, PanelRow>} */
+  const make = {
+    // A hunk whose lines the list's cap cuts offers no discard: it would throw away lines the list never showed.
+    hunk: (row, capped) => ({
+      discard: capped ? null : hunkDiscard(top, row.file, row.hunk, diff),
+      header: row.header,
+      height: ROW_HEIGHT.hunk,
+      key: keyOf(row),
+      kind: "hunk",
+    }),
+    line: (row, capped) => ({
+      at: row.at,
+      discard: capped ? null : hunkDiscard(top, row.file, row.hunk, diff),
+      height: ROW_HEIGHT.line,
+      hunk: row.hunk,
+      key: keyOf(row),
+      kind: "line",
+      line: row.line,
+      path: row.file.path,
+      top,
+    }),
+    other: (row) => {
+      if (row.kind === "file")
+        return [
+          {
+            comments: mine.filter((comment) => comment.path === row.file.path)
+              .length,
+            discard: fileDiscard(top, row.file),
+            file: row.file,
+            height: ROW_HEIGHT.file,
+            key: keyOf(row),
+            kind: "file",
+            open: !isFolded(view.folds, top, row.file),
+            top,
+          },
+          ...(!view.folds.has(fileKey(top, row.file.path)) &&
+          startsFolded(row.file)
+            ? [noteRow(`size:${top}:${row.file.path}`, sizeNote(row.file))]
+            : []),
+        ];
+      if (row.kind === "compose")
+        return [
+          {
+            height: ROW_HEIGHT.writing,
+            id: null,
+            key: keyOf(row),
+            kind: "writing",
+          },
+        ];
+      return row.comments.map((comment) =>
+        commentRow(comment, view, { outdated: row.kind === "outdated" }),
+      );
+    },
+  };
   return [
-    ...anchored.elsewhere.map((comment) =>
-      commentRow(comment, view, { away: true, outdated: true }),
-    ),
-    ...missing.map((path) =>
-      noteRow(
-        `missing:${top}:${path}`,
-        `Not shown, it could not be read: ${path}`,
-        true,
+    madePiece([
+      ...anchored.elsewhere.map((comment) =>
+        commentRow(comment, view, { away: true, outdated: true }),
       ),
-    ),
-    ...(rows.length === 0 && missing.length === 0
-      ? [noteRow(top, "Nothing uncommitted here.")]
-      : []),
-    ...rows.flatMap(
-      /** @returns {PanelRow[]} */ (row) => {
-        const key = `${row.kind}:${top}:${row.key}`;
-        if (row.kind === "file")
-          return [
-            {
-              comments: mine.filter((comment) => comment.path === row.file.path)
-                .length,
-              discard: fileDiscard(top, row.file),
-              file: row.file,
-              height: ROW_HEIGHT.file,
-              key,
-              kind: "file",
-              open: !isFolded(view.folds, top, row.file),
-              top,
-            },
-            ...(!view.folds.has(fileKey(top, row.file.path)) &&
-            startsFolded(row.file)
-              ? [noteRow(`size:${top}:${row.file.path}`, sizeNote(row.file))]
-              : []),
-          ];
-        if (row.kind === "hunk")
-          return [
-            {
-              discard: hunkDiscard(top, row.file, row.hunk, read.diff),
-              header: row.header,
-              height: ROW_HEIGHT.hunk,
-              key,
-              kind: "hunk",
-            },
-          ];
-        if (row.kind === "line")
-          return [
-            {
-              discard: hunkDiscard(top, row.file, row.hunk, read.diff),
-              height: ROW_HEIGHT.line,
-              key,
-              kind: "line",
-              line: row.line,
-              path: row.file.path,
-              top,
-            },
-          ];
-        if (row.kind === "compose")
-          return [
-            { height: ROW_HEIGHT.writing, id: null, key, kind: "writing" },
-          ];
-        return row.comments.map((comment) =>
-          commentRow(comment, view, { outdated: row.kind === "outdated" }),
-        );
+      ...missing.map((path) =>
+        noteRow(
+          `missing:${top}:${path}`,
+          `Not shown, it could not be read: ${path}`,
+          true,
+        ),
+      ),
+      ...(files.length === 0 && missing.length === 0
+        ? [noteRow(top, "Nothing uncommitted here.")]
+        : []),
+    ]),
+    ...diffPieces(
+      files,
+      {
+        collapsed: new Set(
+          files
+            .filter((file) => isFolded(view.folds, top, file))
+            .map((file) => file.path),
+        ),
+        composing: view.composing?.top === top ? view.composing : null,
+        outdated: anchored.outdated,
+        placed: anchored.placed,
       },
+      make,
     ),
-    ...(cut
-      ? [noteRow(`cut:${top}`, "The diff is too long: it is cut short.", true)]
-      : []),
+    madePiece(
+      cut
+        ? [
+            noteRow(
+              `cut:${top}`,
+              "The diff is too long: it is cut short.",
+              true,
+            ),
+          ]
+        : [],
+    ),
   ];
 };
 
 /**
  * The panel as one flat list, each row with its key and its height: the comments on checkouts the forge no longer
  * lists, then every repository, its checkouts while it is unfolded, and each unfolded checkout's diff; no more rows
- * than the list takes (round.js capRows).
+ * than the list takes, and only those made (round.js capPieces).
  * @param {PanelView} view
  * @returns {PanelRow[]}
  */
 export const panelRows = (view) => {
   const stray = strayComments(view.tree, view.comments);
-  /** @type {PanelRow[]} */
-  const rows = [
-    ...(stray.length === 0
-      ? []
-      : [
-          noteRow("stray", "ON A CHECKOUT THIS FORGE NO LONGER LISTS"),
-          ...stray.map((comment) =>
-            commentRow(comment, view, { away: true, outdated: true }),
-          ),
-        ]),
-    ...view.tree.flatMap(
-      /** @returns {PanelRow[]} */ (repo) => {
-        const checkouts = checkoutsOf([repo]);
-        const open = !view.shutRepos.has(repo.name);
-        return [
-          {
-            files: checkouts.reduce((sum, { files }) => sum + files, 0),
-            height: ROW_HEIGHT.repo,
-            key: `repo:${repo.repo}`,
-            kind: "repo",
-            name: repo.name,
-            open,
-          },
-          ...(open
-            ? checkouts.flatMap(
-                /** @returns {PanelRow[]} */ (checkout) => [
-                  {
-                    checkout,
-                    comments: view.comments.filter(
-                      (comment) => comment.top === checkout.top,
-                    ).length,
-                    height: ROW_HEIGHT.checkout,
-                    key: `checkout:${checkout.top}`,
-                    kind: "checkout",
-                    open: view.openTops.has(checkout.top),
-                  },
-                  ...(view.openTops.has(checkout.top)
-                    ? checkoutRows(checkout, view)
-                    : []),
-                ],
-              )
-            : []),
-        ];
-      },
-    ),
-  ];
-  return capRows(rows, (left) =>
-    noteRow("more", moreNote(left, "files or checkouts")),
+  return capPieces(
+    [
+      madePiece(
+        stray.length === 0
+          ? []
+          : [
+              noteRow("stray", "ON A CHECKOUT THIS FORGE NO LONGER LISTS"),
+              ...stray.map((comment) =>
+                commentRow(comment, view, { away: true, outdated: true }),
+              ),
+            ],
+      ),
+      ...view.tree.flatMap(
+        /** @returns {ListPiece<PanelRow>[]} */ (repo) => {
+          const checkouts = checkoutsOf([repo]);
+          const open = !view.shutRepos.has(repo.name);
+          return [
+            madePiece([
+              {
+                files: checkouts.reduce((sum, { files }) => sum + files, 0),
+                height: ROW_HEIGHT.repo,
+                key: `repo:${repo.repo}`,
+                kind: "repo",
+                name: repo.name,
+                open,
+              },
+            ]),
+            ...(open
+              ? checkouts.flatMap(
+                  /** @returns {ListPiece<PanelRow>[]} */ (checkout) => [
+                    madePiece([
+                      {
+                        checkout,
+                        comments: view.comments.filter(
+                          (comment) => comment.top === checkout.top,
+                        ).length,
+                        height: ROW_HEIGHT.checkout,
+                        key: `checkout:${checkout.top}`,
+                        kind: "checkout",
+                        open: view.openTops.has(checkout.top),
+                      },
+                    ]),
+                    ...(view.openTops.has(checkout.top)
+                      ? checkoutPieces(checkout, view)
+                      : []),
+                  ],
+                )
+              : []),
+          ];
+        },
+      ),
+    ],
+    (left) => noteRow("more", moreNote(left, "files or checkouts")),
   );
 };
 
@@ -894,6 +938,27 @@ export const rowPart = (row, fromEnd, down) => {
 };
 
 /**
+ * The hunks a row lists for colours, which keep theirs (highlight.js colourer): a folded file's, every one, so they
+ * show again when it unfolds; a hunk's, on its first line's row. A hunk past the list's cap is not listed: it cannot
+ * show, and a file of thousands of hunks would cost as much again as those shown.
+ * @param {PanelRow} row
+ * @returns {HunkSpot[]}
+ */
+export const listedSpots = (row) => {
+  if (row.kind === "file")
+    return row.open
+      ? []
+      : row.file.hunks.map((hunk) => ({
+          hunk,
+          path: row.file.path,
+          scope: row.top,
+        }));
+  return row.kind === "line" && row.at === 0
+    ? [{ hunk: row.hunk, path: row.path, scope: row.top }]
+    : [];
+};
+
+/**
  * What a right click on a row throws away: a file's changes on its head, a hunk on its head or on any of its lines;
  * nothing on any other row.
  * @param {PanelRow} row
@@ -911,13 +976,16 @@ const LINE_PREFIX = {
   [LINE_KIND.del]: "-",
 };
 
+/** A diff's line as a hunk file writes it: its space, - or +, then its text. @param {DiffLine} line */
+export const diffLineText = (line) => `${LINE_PREFIX[line.kind]}${line.text}`;
+
 /**
  * The hunk as bin/forge-git.sh discard-hunk takes it, the panel having shown it: its header line, then each line with
  * its space, - or +, each ending in a newline.
  * @param {Hunk} hunk
  */
 export const hunkFile = ({ header, lines }) =>
-  `${[header, ...lines.map((line) => `${LINE_PREFIX[line.kind]}${line.text}`)].join("\n")}\n`;
+  `${[header, ...lines.map(diffLineText)].join("\n")}\n`;
 
 // A hunk's @@ line up to its second @@: the lines it covers, without the code git quotes after them.
 const HUNK_RANGE = /^@@ [^@]* @@/;
@@ -984,19 +1052,28 @@ const WHAT_GOES = {
  */
 
 /**
+ * Why a discard cannot go, null when it can: the IDE holds its file unsaved and would write its edits back over it.
+ * Asked when the question opens and again on its yes, as the file may be edited in between; unknown, it goes, the
+ * question having said so.
+ * @param {DiscardAround["unsaved"]} unsaved
+ * @returns {string | null}
+ */
+export const discardRefusal = (unsaved) =>
+  unsaved === true
+    ? "The IDE holds it unsaved: save or close it there first, then discard it."
+    : null;
+
+/**
  * What a right click to discard opens. The question names what goes and says a copy is kept first; it names the AI
  * session at work there, whose work it changes, and says so when what the IDE holds unsaved could not be read. A file
- * the IDE holds unsaved is refused: the IDE would write its edits back over the discard.
+ * the IDE holds unsaved is refused (discardRefusal).
  * @param {Discard} discard
  * @param {DiscardAround} around
  * @returns {DiscardAsk}
  */
 export const discardAsk = (discard, { agent, unsaved }) => {
-  if (unsaved === true)
-    return {
-      refused:
-        "The IDE holds it unsaved: save or close it there first, then discard it.",
-    };
+  const refused = discardRefusal(unsaved);
+  if (refused !== null) return { refused };
   return {
     words: {
       confirm: "Discard",

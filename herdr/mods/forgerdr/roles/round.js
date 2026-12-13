@@ -41,7 +41,7 @@ import {
 import { ICON, iconButton } from "../kit/sprites.js";
 import { landStamp, STAMP_PHASE, stampOver } from "../kit/stamp.js";
 import { fill, text, wrapped } from "../kit/text.js";
-import { tokens } from "../kit/tokens.js";
+import { DIM, tokens } from "../kit/tokens.js";
 import {
   anchorComments,
   diffRows,
@@ -521,7 +521,7 @@ export const round = (cx) => {
           .child(
             control(
               keyButton(KEY_BUTTON.secondary, "Request changes").opacity(
-                unsent(now).length > 0 && !busy ? 1 : 0.45,
+                unsent(now).length > 0 && !busy ? 1 : DIM,
               ),
               "round-request",
               (cx) => requestNow(now, cx),
@@ -535,9 +535,7 @@ export const round = (cx) => {
                   ? "Approved"
                   : "Stamp gnomemark",
                 { icon: ICON.gnomemark },
-              ).opacity(
-                now.status === ROUND_STATUS.approved || busy ? 0.45 : 1,
-              ),
+              ).opacity(now.status === ROUND_STATUS.approved || busy ? DIM : 1),
               "round-stamp",
               (cx) => approveNow(now, cx),
             ),

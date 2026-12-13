@@ -3,11 +3,13 @@
 // rows of a commit's diff, and the conflicts of an operation that stopped. Pure: Node tests it (test/herdr-git.test.mjs).
 import { deepestHolder, discardedLine, discardLabel } from "./changes.js";
 import { counted } from "./format.js";
+import { fileSpots } from "./highlight.js";
 import {
-  capRows,
-  diffRows,
+  capPieces,
+  diffPieces,
   monoAdvance,
   moreNote,
+  parseDiff,
   sizeNote,
   startsFolded,
 } from "./round.js";
@@ -17,6 +19,7 @@ import {
 /** @typedef {import("./changes.js").TreeRepo} TreeRepo */
 /** @typedef {import("./ide.js").Editor} Editor */
 /** @typedef {import("./round.js").DiffFile} DiffFile */
+/** @typedef {import("./highlight.js").HunkSpot} HunkSpot */
 /** @typedef {import("./round.js").DiffRow} DiffRow */
 
 /**
@@ -1312,33 +1315,95 @@ export const fileFolded = (decisions, file) =>
   decisions.get(file.path) ?? startsFolded(file);
 
 /**
- * The rows of a commit's diff: its files (round.js diffRows), a note under each one folded for its size, and no more
- * rows than the list takes (round.js capRows).
+ * The hunks a commit's diff lists for colours, which keep theirs (highlight.js colourer): a folded file's, every one,
+ * so they show again when it unfolds; a hunk's, on its first line's row. A hunk past the list's cap is not listed: it
+ * cannot show.
+ * @param {DetailRow[]} rows
+ * @param {Map<string, boolean>} decisions the files folded (true) or unfolded by hand, by path
+ * @param {string} sha the commit's
+ * @returns {HunkSpot[]}
+ */
+export const detailListed = (rows, decisions, sha) =>
+  rows.flatMap((row) => {
+    if (row.kind === "file")
+      return fileFolded(decisions, row.file) ? fileSpots([row.file], sha) : [];
+    return row.kind === "line" && row.at === 0
+      ? [{ hunk: row.hunk, path: row.file.path, scope: sha }]
+      : [];
+  });
+
+/**
+ * The rows of a commit's diff: its files (round.js diffPieces), a note under each one folded for its size, and no more
+ * rows than the list takes, and only those made (round.js capPieces).
  * @param {DiffFile[]} files
  * @param {Map<string, boolean>} decisions the files folded (true) or unfolded by hand, by path
  * @returns {DetailRow[]}
  */
-export const detailRows = (files, decisions) =>
-  capRows(
-    diffRows(files, {
-      collapsed: new Set(
-        files
-          .filter((file) => fileFolded(decisions, file))
-          .map((file) => file.path),
-      ),
-      composing: null,
-      outdated: [],
-      placed: new Map(),
-    }).flatMap(
-      /** @returns {DetailRow[]} */ (row) =>
-        row.kind === "file" &&
-        !decisions.has(row.file.path) &&
-        startsFolded(row.file)
-          ? [row, detailNote(`size:${row.file.path}`, sizeNote(row.file))]
-          : [row],
+export const detailRows = (files, decisions) => {
+  /** @type {import("./round.js").RowMaker<import("./round.js").RoundComment, DetailRow>} */
+  const make = {
+    hunk: (row) => row,
+    line: (row) => row,
+    other: (row) =>
+      row.kind === "file" &&
+      !decisions.has(row.file.path) &&
+      startsFolded(row.file)
+        ? [row, detailNote(`size:${row.file.path}`, sizeNote(row.file))]
+        : [row],
+  };
+  return capPieces(
+    diffPieces(
+      files,
+      {
+        collapsed: new Set(
+          files
+            .filter((file) => fileFolded(decisions, file))
+            .map((file) => file.path),
+        ),
+        composing: null,
+        outdated: [],
+        placed: new Map(),
+      },
+      make,
     ),
     (left) => detailNote("more", moreNote(left, "files")),
   );
+};
+
+/**
+ * What showing a commit's diff works with: the panel gives it the read, the wait and where the files or why go.
+ * @typedef {object} DetailParts
+ * @property {() => Promise<string>} read the commit's diff, as git prints it
+ * @property {() => Promise<void>} rest lets the app draw and take input: the task's sleep, which throws once the copy
+ *   closes
+ * @property {() => boolean} current whether the commit is still the one chosen
+ * @property {(files: DiffFile[]) => void} lay lays the files out in rows
+ * @property {(error: unknown) => void} fail tells why the diff cannot show
+ */
+
+/**
+ * Shows a commit's diff: read and parsed, then laid out once the app drew and took input, as at the bridge's cap each
+ * takes a good part of what herdr lets a call run; laid out only while the commit is still the one chosen. A read or a
+ * laying out that fails tells why; the wait's throw goes up, out of the tries, and ends the task.
+ * @param {DetailParts} parts
+ */
+export const showDetail = async ({ current, fail, lay, read, rest }) => {
+  /** @type {DiffFile[]} */
+  let files;
+  try {
+    files = parseDiff(await read()).files;
+  } catch (error) {
+    if (current()) fail(error);
+    return;
+  }
+  await rest();
+  if (!current()) return;
+  try {
+    lay(files);
+  } catch (error) {
+    fail(error);
+  }
+};
 
 // The parts of the panel's column, each under a head that folds it.
 export const COLUMN = Object.freeze({
@@ -1628,7 +1693,7 @@ export const failureText = ({ label, op }, message) => ({
  * What the dialog says when a discard of the Changes panel is refused or fails: as failureText, what would have gone
  * first.
  * @param {Discard} discard
- * @param {string} message why (changes.js discardAsk, or forge-git.sh's words)
+ * @param {string} message why (changes.js discardRefusal, or forge-git.sh's words)
  * @returns {FailureText}
  */
 export const discardFailure = (discard, message) => {
@@ -1788,6 +1853,23 @@ export const commitSubjects = (sha, chips) => [
  */
 export const busyWords = ({ label, waiting }) =>
   waiting ? `waiting: ${label}` : `${label}…`;
+
+// How many orders waiting with no row of their own the panel's head names; it counts the rest.
+const HEAD_WAITING = 2;
+
+/**
+ * What the panel's head says of the orders waiting with no row of their own: the first ones, then how many more.
+ * @param {Busy[]} head busyRows'
+ * @returns {string[]}
+ */
+export const headWaiting = (head) => {
+  const waiting = head.filter((busy) => busy.waiting);
+  const more = waiting.length - HEAD_WAITING;
+  return [
+    ...waiting.slice(0, HEAD_WAITING).map(busyWords),
+    ...(more > 0 ? [`+${more} more waiting`] : []),
+  ];
+};
 
 // The graph and the column share the panel's width by a divider the human drags: the column keeps the width it was
 // left at, the graph takes the rest, each at least its least. The divider's grip between them.

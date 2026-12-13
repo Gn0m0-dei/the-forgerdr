@@ -50,7 +50,7 @@ import {
 import { ICON, icon, iconButton } from "../kit/sprites.js";
 import { landStamp, STAMP_PHASE, stampOver } from "../kit/stamp.js";
 import { fill, text, wrapped } from "../kit/text.js";
-import { tokens } from "../kit/tokens.js";
+import { DIM, tokens } from "../kit/tokens.js";
 import {
   ANSWER,
   ASK,
@@ -553,7 +553,7 @@ export const review = (cx) => {
   /** @param {boolean} active @param {NativeElement} button @param {string} id @param {(cx: Context) => void} action */
   const maybe = (active, button, id, action) => {
     const wide = button.w_full().justify_center();
-    return active ? control(wide, id, action) : wide.opacity(0.45);
+    return active ? control(wide, id, action) : wide.opacity(DIM);
   };
 
   /** @param {FindingRow} row @param {PendingAsk | null} waiting @param {FindingRow | undefined} first */
