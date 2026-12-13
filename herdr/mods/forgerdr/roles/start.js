@@ -49,6 +49,7 @@ import {
   ideaLaunches,
   itemsOf,
   launchPlace,
+  openspecNoteLines,
   pickedCheckout,
   reviewRows,
   securityLaunches,
@@ -792,7 +793,14 @@ export const start = (cx) => {
               k.muted,
             ),
           );
-      if (mode === MODE.openspec)
+      if (mode === MODE.openspec) {
+        const notes =
+          info.state === "ready"
+            ? openspecNoteLines(
+                info.value.openspec_notes,
+                info.value.root || info.value.dir,
+              )
+            : [];
         return h_flex()
           .size_full()
           .items_start()
@@ -816,12 +824,25 @@ export const start = (cx) => {
                   )
                   .child(changeList()),
               )
+              .when(notes.length > 0, (el) =>
+                el.child(
+                  v_flex()
+                    .id("start-openspec-notes")
+                    .max_h(72)
+                    .overflow_y_scrollbar()
+                    .gap(4)
+                    .children(
+                      notes.map((note) => wrapped(note, "ui", 11, k.muted)),
+                    ),
+                ),
+              )
               .child(wayRow())
               .child(fieldLabel(shape.ask))
               .child(textBox(work, 60))
               .child(queue()),
           )
           .child(preview());
+      }
       return h_flex()
         .size_full()
         .items_start()

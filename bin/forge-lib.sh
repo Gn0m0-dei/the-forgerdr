@@ -335,18 +335,17 @@ forge_openspec_notes() {
   return 0
 }
 
-# The integration line of forge_openspec_notes for one folder.
+# The integration line of forge_openspec_notes for one folder, in the same words whatever it has of it, so the session
+# start and Start work tell those of many repositories in one line.
 forge_openspec_integration() {
-  local found="" skill commands
-  for skill in "$1"/.claude/skills/openspec-*/; do
-    [ ! -d "$skill" ] || { found=".claude/skills/openspec-*"; break; }
+  local place
+  for place in "$1"/.claude/skills/openspec-*/ "$1/.claude/commands/opsx" "$1/.claude/commands/openspec"; do
+    [ -d "$place" ] || continue
+    printf 'integration\t%s\t%s\t%s\n' "$1/.claude" \
+      "OpenSpec's own Claude integration (.claude/skills/openspec-*, .claude/commands/opsx/ or .claude/commands/openspec/): its skills and commands compete with forgerdr's spec flow" \
+      "remove them: forgerdr is the Claude integration (openspec init --tools none sets up no tool)"
+    return
   done
-  for commands in opsx openspec; do
-    [ ! -d "$1/.claude/commands/$commands" ] || found="${found:+$found, }.claude/commands/$commands/"
-  done
-  [ -z "$found" ] || printf 'integration\t%s\t%s\t%s\n' "$1/.claude" \
-    "OpenSpec's own Claude integration ($found): its skills and commands compete with forgerdr's spec flow" \
-    "remove $found: forgerdr is the Claude integration (openspec init --tools none sets up no tool)"
 }
 
 # Branch for a work item: <kind>/EXT-<id>-<slug> for an item of an external backlog (fifth argument "external"),

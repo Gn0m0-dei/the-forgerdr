@@ -96,6 +96,17 @@ expect "an Azure DevOps forge with a backlog of its own" "azure https://dev.azur
 printf '[mode.projects]\ngitlab = "gitlab"\n[spec.projects]\ngitlab = "chat"\norders = "openspec"\n' > "$FORGERDR_CONFIG"
 expect "a GitLab forge keeps its design in the chat" "gitlab chat" "$(info "$gitlab" '"\(.mode) \(.spec)"')"
 
+# What keeps OpenSpec from working in the forge (forge_openspec_notes), in its spec mode, for the Start work dialog.
+specs="$(repo specs)"
+mkdir -p "$specs/.claude/skills/openspec-propose" "$specs/openspec"
+printf 'openspec/\n' > "$specs/.gitignore"
+expect "a forge's info tells what keeps OpenSpec from working in it, each with what is wrong and its fix" \
+  "integration $(cd "$specs" && pwd -P)/.claude true true" \
+  "$(info "$specs" '.openspec_notes | map("\(.kind) \(.path) \(.what != "") \(.fix != "")") | join("|")')"
+bash "$(dirname "$bin")/forge-config.sh" set spec openspec specs >/dev/null
+expect "as its spec mode takes them" "integration|ignored" "$(info "$specs" '.openspec_notes | map(.kind) | join("|")')"
+expect "and none where all is well" "[]" "$(info "$lonely" '.openspec_notes | tojson')"
+
 # The OpenSpec changes, of the repository or of its store.
 printf '{"changes":[{"name":"fix-scroll","completedTasks":0,"totalTasks":0,"status":"no-tasks"},{"name":"add-inbox","completedTasks":2,"totalTasks":3,"status":"in-progress"}],"root":"x","status":[]}\n' \
   > "$sandbox/changes.json"

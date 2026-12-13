@@ -244,8 +244,9 @@ integration	$specs/web/.claude" "$(notes "$specs" openspec)"
 expect "in a store, no repository's openspec/ is used" "$(notes "$specs" chat)" "$(notes "$specs" openspec:team-plans)"
 expect "with no mode, as in chat, never failing" "$(notes "$specs" chat)|0" \
   "$(forge_openspec_notes "$specs" 2>&1 | cut -f1,2)|$(forge_openspec_notes "$specs" >/dev/null 2>&1; echo $?)"
-expect "OpenSpec 0.x's commands are its integration too" "OpenSpec's own Claude integration (.claude/commands/openspec/): its skills and commands compete with forgerdr's spec flow" \
-  "$(forge_openspec_notes "$specs/legacy" chat | cut -f3)"
+expect "whatever a place has of OpenSpec's Claude integration (its skills, opsx or OpenSpec 0.x's commands), the same words and fix" \
+  "OpenSpec's own Claude integration (.claude/skills/openspec-*, .claude/commands/opsx/ or .claude/commands/openspec/): its skills and commands compete with forgerdr's spec flow	remove them: forgerdr is the Claude integration (openspec init --tools none sets up no tool)" \
+  "$(forge_openspec_notes "$specs" chat | cut -f3,4 | sort -u)"
 expect "every line has its four fields, none empty" "" \
   "$(forge_openspec_notes "$specs" openspec | awk -F'\t' 'NF != 4 || $1 == "" || $2 == "" || $3 == "" || $4 == ""')"
 expect "a single repository, on its own" "ignored	$specs/docs/openspec" "$(notes "$specs/docs" openspec)"
@@ -270,6 +271,45 @@ expect "a folder that is not there says nothing and never fails" "|0" \
 # hash -r, or a PATH given for one call leaves git where the shell already found it.
 expect "nor with no git" "|0" \
   "$(hash -r; PATH="$sandbox/nowhere" forge_openspec_notes "$specs" openspec)|$(hash -r; PATH="$sandbox/nowhere" forge_openspec_notes "$specs" openspec; echo $?)"
+
+# What a session starting in a folder is told of them, in the spec mode its project has: first, within the 2 KB Claude
+# Code shows of a context that long. The hook runs with an engram that does nothing and a port nothing listens on, so
+# no engram server is started or written to, and with no git, forgerdr or engram settings of the machine.
+mkdir -p "$sandbox/fakebin"
+printf '#!/bin/sh\nexit 0\n' > "$sandbox/fakebin/engram"
+chmod +x "$sandbox/fakebin/engram"
+started() {
+  printf '[spec]\ndefault = "%s"\n' "$2" > "$sandbox/forgerdr.toml"
+  jq -cn --arg cwd "$1" --arg source "${3:-startup}" '{cwd: $cwd, source: $source}' |
+    CLAUDE_PLUGIN_ROOT="$(cd "$(dirname "$0")/.." && pwd)" HOME="$sandbox/userhome" FORGERDR_CONFIG="$sandbox/forgerdr.toml" \
+      XDG_CONFIG_HOME="$sandbox/userhome/.config" XDG_STATE_HOME="$sandbox/userhome/.local/state" GIT_CONFIG_GLOBAL=/dev/null \
+      GIT_CONFIG_NOSYSTEM=1 FORGE_REPORT_TO="${REPORT_TO:-}" ENGRAM_PORT=9 PATH="$sandbox/fakebin:$PATH" \
+      bash "$(dirname "$0")/../hooks/session-start.sh" |
+    jq -r '.hookSpecificOutput.additionalContext'
+}
+grouped() { sed -n 's/^- \*\*\([a-z]*\)\*\* in \([^:]*\): .*\. Fix: .*/\1 \2/p'; }
+told_once() { grep -c '^# OpenSpec in this folder$' || true; }
+before_rules() { printf '%s' "${1%%# Standards*}" | wc -c | awk '{ print ($1 <= 2048 ? "within 2 KB" : $1 " bytes") }'; }
+context="$(started "$specs" openspec)"
+# shellcheck disable=SC2016 # the backticks of the paths
+expect "a session in a folder OpenSpec cannot work with is told what is wrong and the fix, a line for each kind and text" \
+  '<integration `.claude`, `api/.claude`, `legacy/.claude` and 1 more><outside `openspec`><ignored `docs/openspec`, `kept/openspec`, `plans/openspec/changes/archive`>' \
+  "$(grouped <<<"$context" | sed 's/.*/<&>/' | tr -d '\n')"
+expect "once, with the word to tell the user" "1|1" "$(told_once <<<"$context")|$(grep -c 'Tell the user once' <<<"$context")"
+expect "right after the first line, before the rules, where the 2 KB Claude Code shows of it reach" "3|within 2 KB" \
+  "$(grep -n '^# OpenSpec in this folder$' <<<"$context" | cut -d: -f1)|$(before_rules "$context")"
+for name in $(seq -w 1 30); do
+  mkdir -p "$sandbox/many/repo$name/.claude/skills/openspec-propose"
+  git init -q "$sandbox/many/repo$name"
+done
+# shellcheck disable=SC2016 # the backticks of the paths
+expect "the same finding in many repositories is one line, its first paths named and the rest counted" \
+  'integration `repo01/.claude`, `repo02/.claude`, `repo03/.claude` and 27 more' "$(started "$sandbox/many" openspec | grouped)"
+expect "in its spec mode alone: in chat no openspec/ is used" integration "$(started "$specs" chat | grouped | cut -d' ' -f1 | sort -u)"
+expect "a session in a folder where all is well is told nothing of it" 0 "$(started "$sandbox/tidy" openspec | told_once)"
+expect "a cleared conversation is told again" 1 "$(started "$specs" openspec clear | told_once)"
+expect "a compacted one, which was told already, is not" 0 "$(started "$specs" openspec compact | told_once)"
+expect "nor an agent another session dispatched, which never talks to the user" 0 "$(REPORT_TO=uds:/tmp/x.sock started "$specs" openspec | told_once)"
 
 printf '{"scripts":{"dev":"next dev"}}' > "$sandbox/workspace/front/package.json"
 touch "$sandbox/workspace/front/pnpm-lock.yaml"

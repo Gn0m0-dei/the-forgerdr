@@ -196,6 +196,30 @@ export const changeRows = (names, way) =>
     value: name,
   }));
 
+// How many paths a note of what keeps OpenSpec from working names before it counts the rest.
+const NOTE_PATHS = 3;
+
+/**
+ * The notes an OpenSpec forge's work tab shows of what keeps OpenSpec from working in it, a line for each kind and
+ * text: its first paths, relative to the forge's folder, and how many more; what is wrong; the fix.
+ * @param {import("./bridges/forge.js").OpenspecNote[]} notes
+ * @param {string} folder
+ * @returns {string[]}
+ */
+export const openspecNoteLines = (notes, folder) =>
+  [
+    ...Map.groupBy(notes, ({ kind, what, fix }) =>
+      [kind, what, fix].join("\t"),
+    ).values(),
+  ].map((group) => {
+    const [{ what, fix }] = group;
+    const paths = group.map(({ path }) =>
+      path.startsWith(`${folder}/`) ? path.slice(folder.length + 1) : path,
+    );
+    const rest = paths.length - NOTE_PATHS;
+    return `${paths.slice(0, NOTE_PATHS).join(", ")}${rest > 0 ? ` and ${rest} more` : ""}: ${what}. Fix: ${fix}.`;
+  });
+
 /**
  * The lines of a text, trimmed, without the empty ones.
  * @param {string} text

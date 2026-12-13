@@ -4,7 +4,9 @@
 #   info <dir>              the checkout, its origin (provider, host, project or Azure organization, project and
 #                           repository), its memory project key, its mode and spec mode, the backlog forgerdr keeps for
 #                           it and the one /azdo:init keeps in the clone's git config (azdospec.organization, .project);
-#                           for a parent folder of repositories, which has no origin, the origin of each (repos)
+#                           for a parent folder of repositories, which has no origin, the origin of each (repos);
+#                           and what keeps OpenSpec from working in it in its spec mode (openspec_notes: kind, path,
+#                           what, fix; forge_openspec_notes)
 #   repos <dir>             the repositories of a parent folder, as the sidebar shows them under it: {root, repos}, its
 #                           path and theirs with symlinks resolved, as git names them; none for a folder inside git
 #   changes <dir>           the OpenSpec changes of its spec mode (this repository's, or its store's), with tasks done;
@@ -293,10 +295,13 @@ case "$command" in
 $(forge_detect_repos "$(real_dir "$dir")")
 EOT
     fi
+    notes="$(forge_openspec_notes "$dir" "$spec" |
+      jq -Rsc 'split("\n") | map(select(. != "") | split("\t") | {kind: .[0], path: .[1], what: .[2], fix: .[3]})')"
     jq -cn --arg dir "$dir" --arg root "$root" --arg origin "$origin" --argjson parts "$parts" --arg key "$key" \
       --arg spec "$spec" --arg mode "$mode" --arg backlog "$backlog" --arg azdospec "$azdospec" --argjson repos "$repos" \
+      --argjson notes "$notes" \
       '{dir: $dir, root: $root, origin: $origin, key: $key, spec: $spec, mode: $mode, backlog: $backlog,
-        azdospec_backlog: $azdospec, repos: $repos} + $parts' ;;
+        azdospec_backlog: $azdospec, repos: $repos, openspec_notes: $notes} + $parts' ;;
 
   changes)
     store=()

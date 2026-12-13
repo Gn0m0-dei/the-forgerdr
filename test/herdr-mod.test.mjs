@@ -128,6 +128,7 @@ import {
   itemsOf,
   launchPlace,
   linkOf,
+  openspecNoteLines,
   pickedCheckout,
   reviewRows,
   securityLaunches,
@@ -1848,6 +1849,54 @@ test("worktrees start their dev servers unless told not to", () => {
   deepStrictEqual(startLaunches(changeRows(["a"], here), here, "/p"), [
     { argv: ["claude", "/forgerdr:workitem a"], name: "forgerdr workitem" },
   ]);
+});
+
+test("Start work tells what keeps OpenSpec from working in the forge, a line for each kind and text with its fix", () => {
+  const ignored = {
+    fix: "keep the specs in a store",
+    kind: "ignored",
+    path: "/work/shop/docs/openspec",
+    what: "git ignores it",
+  };
+  /** @param {string} path */
+  const integration = (path) => ({
+    fix: "remove .claude/skills/openspec-*",
+    kind: "integration",
+    path,
+    what: "OpenSpec's own Claude integration",
+  });
+  deepStrictEqual(
+    openspecNoteLines(
+      [
+        integration("/work/shop/api/.claude"),
+        ignored,
+        integration("/work/shop/web/.claude"),
+      ],
+      "/work/shop",
+    ),
+    [
+      "api/.claude, web/.claude: OpenSpec's own Claude integration. Fix: remove .claude/skills/openspec-*.",
+      "docs/openspec: git ignores it. Fix: keep the specs in a store.",
+    ],
+  );
+  deepStrictEqual(
+    openspecNoteLines(
+      ["a", "b", "c", "d", "e"].map((repo) =>
+        integration(`/work/shop/${repo}/.claude`),
+      ),
+      "/work/shop",
+    ),
+    [
+      "a/.claude, b/.claude, c/.claude and 2 more: OpenSpec's own Claude integration. Fix: remove .claude/skills/openspec-*.",
+    ],
+  );
+  deepStrictEqual(
+    openspecNoteLines([integration("/elsewhere/.claude")], "/work/shop"),
+    [
+      "/elsewhere/.claude: OpenSpec's own Claude integration. Fix: remove .claude/skills/openspec-*.",
+    ],
+  );
+  deepStrictEqual(openspecNoteLines([], "/work/shop"), []);
 });
 
 test("ideas start a spec session each, or one session that works them", () => {
