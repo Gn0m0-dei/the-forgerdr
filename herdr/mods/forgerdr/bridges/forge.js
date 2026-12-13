@@ -26,10 +26,23 @@ export const PROMPT = SCRIPT.prompt;
 
 const MODES_KEY = "forgerdr.modes.saved";
 
+// What keeps OpenSpec from working in a forge, by kind (forge_openspec_notes in bin/forge-lib.sh): OpenSpec's own
+// Claude integration, an openspec/ in a folder that is no repository, an openspec/ git ignores.
+export const OPENSPEC_NOTE = Object.freeze({
+  ignored: "ignored",
+  integration: "integration",
+  outside: "outside",
+});
+
+/**
+ * One thing that keeps OpenSpec from working in a forge: its kind, the path, what is wrong and the fix.
+ * @typedef {{ kind: typeof OPENSPEC_NOTE[keyof typeof OPENSPEC_NOTE], path: string, what: string, fix: string }} OpenspecNote
+ */
+
 /**
  * What forge-start.sh info says of a forge; for a parent folder of repositories, which has no origin, the origin of
- * each one it holds (repos).
- * @typedef {ModeInfo & { provider: string, dir: string, root: string, origin: string, key: string, spec: string, host?: string, repo?: string, repos?: import("../start.js").Origin[] }} ForgeInfo
+ * each one it holds (repos); and what keeps OpenSpec from working in it in its spec mode (openspec_notes).
+ * @typedef {ModeInfo & { provider: string, dir: string, root: string, origin: string, key: string, spec: string, host?: string, repo?: string, repos?: import("../start.js").Origin[], openspec_notes: OpenspecNote[] }} ForgeInfo
  */
 
 /**

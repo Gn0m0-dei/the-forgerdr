@@ -46,6 +46,7 @@ The desktop app (`herdr-app`) shows spaces, tabs and panes; herdr-core (`hc`) ru
 | `openspec`: CLI | `openspec --version` | required in the `openspec` modes: `npm install -g @fission-ai/openspec` |
 | `openspec:<store>`: store | `openspec store list --json` lists it | `openspec store register <path>` on the store's checkout |
 | `openspec`: repository initialized | `openspec/` exists in the repository | propose `openspec init --tools none` on the base branch; the user commits it |
+| OpenSpec in the folder | `bash -c '. "${CLAUDE_PLUGIN_ROOT}/bin/forge-lib.sh" && forge_openspec_notes "$@"' _ "$PWD" <spec mode>` prints what keeps OpenSpec from working here, a line each: kind, path, what is wrong, fix; nothing when all is well | `integration`: remove those of the paths it names that are there, on a yes (standards, Gates); when git tracks those files (`git -C <repository> ls-files '.claude/skills/openspec-*' .claude/commands/opsx .claude/commands/openspec`), say first that removing them is a change to commit on the base branch. `outside` and `ignored`: say what is wrong and the fix it gives, and ask |
 
 ## Sign-ins (the user runs them)
 

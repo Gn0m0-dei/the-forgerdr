@@ -18,9 +18,40 @@ source="$(printf '%s' "$input" | jq -r '.source // "startup"')"
 key="$(forge_project_key "$cwd")"
 
 language="$(jq -r '.language // empty' "$HOME/.claude/settings.json" 2>/dev/null || true)"
+spec="$(forge_spec_mode "$key")"
+
+# What in the folder keeps OpenSpec from working (forge_openspec_notes), a line for each kind and text with its first
+# paths, relative to the folder. Told when a conversation starts, not on a resume or a compaction, which carry it, and
+# only to a session the user talks to, never to an agent another session dispatched. It goes right after the first
+# line: Claude Code shows only the first 2 KB of a context this long.
+openspec_section() {
+  local notes base
+  case "$source" in startup|clear) ;; *) return 0 ;; esac
+  [ -z "${FORGE_REPORT_TO:-}" ] || return 0
+  notes="$(forge_openspec_notes "$cwd" "$spec")"
+  [ -n "$notes" ] || return 0
+  base="$(git -C "$cwd" rev-parse --show-toplevel 2>/dev/null)" || base="$(cd "$cwd" && pwd -P)" || base="$cwd"
+  printf '# OpenSpec in this folder\n\nWhat keeps OpenSpec from working here in the spec mode %s. Tell the user once, in your first reply, in plain words, and offer each fix; make one only on a yes (Gates), as /forgerdr:setup does.\n\n' "$spec"
+  printf '%s\n' "$notes" | awk -F'\t' -v base="$base/" -v most=3 '
+    {
+      path = index($2, base) == 1 ? substr($2, length(base) + 1) : $2
+      group = $1 FS $3 FS $4
+      if (!(group in count)) order[++groups] = group
+      if (++count[group] <= most) paths[group] = paths[group] (count[group] > 1 ? ", " : "") "`" path "`"
+    }
+    END {
+      for (i = 1; i <= groups; i++) {
+        split(order[i], part, FS)
+        rest = count[order[i]] - most
+        printf "- **%s** in %s%s: %s. Fix: %s.\n", part[1], paths[order[i]], (rest > 0 ? " and " rest " more" : ""), part[2], part[3]
+      }
+    }'
+  printf '\n'
+}
 
 context="$(
-printf 'FORGERDR ACTIVE. Memory project key: %s. Spec mode: %s. Reply language: %s.\n\n' "$key" "$("$plugin_root/bin/forge-config.sh" get spec "$key")" "${language:-the language the user writes in}"
+printf 'FORGERDR ACTIVE. Memory project key: %s. Spec mode: %s. Reply language: %s.\n\n' "$key" "$spec" "${language:-the language the user writes in}"
+openspec_section
 for rule in standards communication build memory; do
   cat "$plugin_root/rules/$rule.md"
   printf '\n'
