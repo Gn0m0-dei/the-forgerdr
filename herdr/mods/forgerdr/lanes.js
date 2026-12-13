@@ -130,6 +130,7 @@ export const withParkedAgents = (listed, terminals, spaces) => {
         pinned: false,
         program: terminal.program,
         seq: 0,
+        since: null,
         space,
         space_name: "",
         status,
