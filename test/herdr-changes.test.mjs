@@ -38,6 +38,7 @@ import {
   capRows,
   DIFF_LIMIT,
   diffLines,
+  FILE_STATUS,
   parseDiff,
   startsFolded,
 } from "../herdr/mods/forgerdr/round.js";
@@ -782,6 +783,28 @@ test("a press on a row is told by how far it lands from the row's right end and 
   strictEqual(rowPart(kept, at(ZONE.cancel + ZONE.discard), 10), ROW_PART.save);
   strictEqual(rowPart(kept, at(ZONE.cancel), ZONE.editorHead), ROW_PART.body);
   strictEqual(rowPart(rows[0], 5, 5), ROW_PART.body);
+});
+
+test("a press on a file's IDE button, last in its head, opens the file; a deleted, binary or submodule entry has none", () => {
+  const file = panelRows(view()).find((row) => row.kind === "file");
+  const at = (/** @type {number} */ offset) => ZONE.idePad + offset;
+  // The button is centred in the head, under the room above it.
+  const top = ZONE.fileTop + (ROW_HEIGHT.file - ZONE.fileTop - ZONE.tool) / 2;
+  strictEqual(rowPart(file, at(0), top), ROW_PART.ide);
+  strictEqual(rowPart(file, at(ZONE.ide - 1), top), ROW_PART.ide);
+  strictEqual(rowPart(file, at(ZONE.ide), top), ROW_PART.body);
+  strictEqual(rowPart(file, at(-1), top), ROW_PART.body);
+  strictEqual(rowPart(file, at(0), top + ZONE.tool - 1), ROW_PART.ide);
+  strictEqual(rowPart(file, at(0), top - 1), ROW_PART.body);
+  strictEqual(rowPart(file, at(0), top + ZONE.tool), ROW_PART.body);
+  /** @param {Partial<import("../herdr/mods/forgerdr/round.js").DiffFile>} more */
+  const entry = (more) => ({ ...file, file: { ...file.file, ...more } });
+  strictEqual(
+    rowPart(entry({ status: FILE_STATUS.deleted }), at(0), top),
+    ROW_PART.body,
+  );
+  strictEqual(rowPart(entry({ binary: true }), at(0), top), ROW_PART.body);
+  strictEqual(rowPart(entry({ gitlink: true }), at(0), top), ROW_PART.body);
 });
 
 test("the heads pinned over the list are those of what shows at its top, each as it scrolls into its place", () => {

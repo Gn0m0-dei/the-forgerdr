@@ -666,7 +666,8 @@ export const statusBox = (status) => {
  * @property {number} dels
  * @property {number} comments
  * @property {boolean} open
- * @property {NativeElement} viewed its box to tick, a control
+ * @property {NativeElement} viewed what sits at the head's right end: a review round's viewed tick, the Changes
+ *   panel's IDE button
  * @property {string} [cutStart] the path's element id, given to cut a long path at its start, so its file's name stays
  *   in view, and show the whole path on hover, whose state the id keeps: stable, and unique in the copy
  */

@@ -78,22 +78,29 @@ export const repoHead = (name, files, open) => {
  */
 
 /**
- * A tool of a checkout's head: + unfolds all its files, − folds them.
- * @param {"+" | "−"} sign
+ * A tool of a head, a word in a box as wide as its zone (changes.js ZONE): a checkout's + and −, a file's IDE button.
+ * @param {string} label
+ * @param {number} width
  */
-export const foldMark = (sign) => {
+export const headTool = (label, width) => {
   const k = tokens();
   return h_flex()
     .flex_none()
-    .w(ZONE.fold)
-    .h(20)
+    .w(width)
+    .h(ZONE.tool)
     .items_center()
     .justify_center()
     .border(1)
     .border_color(k.line)
     .hover((style) => style.bg(k.bg3))
-    .child(text(sign, "mono", 13, k.fg));
+    .child(text(label, "mono", 13, k.fg));
 };
+
+/**
+ * A tool of a checkout's head: + unfolds all its files, − folds them.
+ * @param {"+" | "−"} sign
+ */
+export const foldMark = (sign) => headTool(sign, ZONE.fold);
 
 /**
  * A checkout of a repository, which its files fold under: the main one, a worktree, or a submodule a step further in.

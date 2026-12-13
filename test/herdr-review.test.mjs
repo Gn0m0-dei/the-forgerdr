@@ -421,6 +421,46 @@ test("a unified diff parses into files, their status and counts, hunks and numbe
   );
 });
 
+test("a submodule's entry, its commit moved or the submodule new, parses as a gitlink, not a file", () => {
+  const { files } = parseDiff(
+    [
+      "diff --git a/vendor/ledger b/vendor/ledger",
+      "index 1111111..2222222 160000",
+      "--- a/vendor/ledger",
+      "+++ b/vendor/ledger",
+      "@@ -1 +1 @@",
+      "-Subproject commit 1111111111111111111111111111111111111111",
+      "+Subproject commit 2222222222222222222222222222222222222222",
+      "diff --git a/vendor/fees b/vendor/fees",
+      "new file mode 160000",
+      "index 0000000..3333333",
+      "--- /dev/null",
+      "+++ b/vendor/fees",
+      "@@ -0,0 +1 @@",
+      "+Subproject commit 3333333333333333333333333333333333333333",
+      "diff --git a/src/fees.rs b/src/fees.rs",
+      "new file mode 100644",
+      "index 0000000..4160000",
+      "--- /dev/null",
+      "+++ b/src/fees.rs",
+      "@@ -0,0 +1 @@",
+      "+pub fn fee() {}",
+    ].join("\n"),
+  );
+  deepStrictEqual(
+    files.map((file) => [file.path, file.status, file.gitlink]),
+    [
+      ["vendor/ledger", "M", true],
+      ["vendor/fees", "A", true],
+      ["src/fees.rs", "A", false],
+    ],
+  );
+  strictEqual(
+    parseDiff(DIFF).files.some((file) => file.gitlink),
+    false,
+  );
+});
+
 test("a diff the bridge cut says so", () => {
   strictEqual(parseDiff(`${DIFF}\n\\ forgerdr: cut at 20000 lines`).cut, true);
   deepStrictEqual(parseDiff("").files, []);
