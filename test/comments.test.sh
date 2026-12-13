@@ -99,6 +99,95 @@ printf '%s\n' 'const x = 0;' \
   '// forge: one lock' 'forgeLock();' > "$sandbox/v.js"
 printf '%s\n' 'import os' '# noqa: unused import' 'import noqa_unused' > "$sandbox/w.py"
 expect "every directive is left alone" "" "$(check v.js w.py)"
-expect "without --all it prints the usage" "Usage: comment-check.sh --all <file>..." "$(bash "$hook" a.js 2>&1 >/dev/null)"
-expect "without --all it exits 2" 2 "$(bash "$hook" a.js 2>/dev/null; printf '%s' "$?")"
+printf '%s\n' 'package rows' '' \
+  '//go:embed templates' 'var templates embed.FS' \
+  '//go:build linux' 'var buildLinux = true' \
+  '//go:generate stringer -type=Color' 'func goGenerateStringerTypeColor() {}' \
+  '//go:noinline' 'func goNoinline() {}' \
+  '//nolint:errcheck' 'nolintErrcheck()' \
+  '//export ExportRows' 'func ExportRows() {}' \
+  '//line rows.go:10' 'rows := lineRows()' > "$sandbox/x.go"
+printf '%s\n' 'import os' '# pragma: no cover' 'def pragma_no_cover():' '    pass' > "$sandbox/y.py"
+printf '%s\n' 'const x = 0;' \
+  '/* c8 ignore next */' 'c8IgnoreNext();' \
+  '/* istanbul ignore next */' 'istanbulIgnoreNext();' \
+  '/* v8 ignore next */' 'v8IgnoreNext();' > "$sandbox/z.js"
+expect "go and cgo directives, nolint and coverage directives are left alone" "" "$(check x.go y.py z.js)"
+printf '%s\n' 'package rows' '' '// export the rows' 'func exportRows() {}' > "$sandbox/prose.go"
+expect "go reads a directive only with no space after the slashes: prose that starts with its word is still read" \
+  "prose.go:3: repeats the code below: export the rows" "$(check prose.go)"
+expect "an unknown argument prints the usage" "Usage: comment-check.sh [--all <file>...]" "$(bash "$hook" a.js 2>&1 >/dev/null)"
+expect "an unknown argument exits 2" 2 "$(bash "$hook" a.js 2>/dev/null; printf '%s' "$?")"
+
+rule="The rule: comments only where they are needed, and always current (forgerdr standards)."
+on_edit() { jq -nc --arg path "$1" --arg old "$2" --arg new "$3" '{tool_name:"Edit",tool_input:{file_path:$path,old_string:$old,new_string:$new}}' | bash "$hook"; }
+on_write() { jq -nc --arg path "$1" --rawfile content "$1" '{tool_name:"Write",tool_input:{file_path:$path,content:$content}}' | bash "$hook"; }
+told() { jq -r '.hookSpecificOutput.additionalContext'; }
+
+f="$sandbox/load.js"
+printf '%s\n' 'import { readFile } from "./files.js";' '' 'const path = "x";' 'const limit = 10;' '' 'export const load = () => {' \
+  '  // read the file' '  const text = readFile(path);' '  return text.slice(0, limit);' '};' > "$f"
+added="$(printf '%s\n' '  // read the file' '  const text = readFile(path);')"
+expect "an edit that adds a comment repeating the code below" "forgerdr comments: $f: line 7: repeats the code below: «read the file». $rule" \
+  "$(on_edit "$f" '  const text = readFile(path);' "$added" | told)"
+expect "it speaks as a PostToolUse hook" PostToolUse "$(on_edit "$f" '  const text = readFile(path);' "$added" | jq -r .hookSpecificOutput.hookEventName)"
+f="$sandbox/config.js"
+printf '%s\n' 'const defaults = {};' '// Reads the config once.' 'const config = readConfig(defaults);' > "$f"
+expect "a comment left above code the edit changed" "forgerdr comments: $f: line 2: comment above changed code: still true?: «Reads the config once.». $rule" \
+  "$(on_edit "$f" "$(printf '%s\n' '// Reads the config once.' 'const config = readConfig();')" "$(printf '%s\n' '// Reads the config once.' 'const config = readConfig(defaults);')" | told)"
+expect "a comment above the code an edit changed, outside the edit's own text" "forgerdr comments: $f: line 2: comment above changed code: still true?: «Reads the config once.». $rule" \
+  "$(on_edit "$f" 'const config = readConfig();' 'const config = readConfig(defaults);' | told)"
+f="$sandbox/old.js"
+printf '%s\n' 'let y = 0;' '// const old = compute(x);' 'const x = 1;' > "$f"
+expect "an edit that adds commented-out code" "forgerdr comments: $f: line 2: commented-out code: «const old = compute(x);». $rule" \
+  "$(on_edit "$f" 'const x = 1;' "$(printf '%s\n' '// const old = compute(x);' 'const x = 1;')" | told)"
+f="$sandbox/kept.js"
+printf '%s\n' 'const first = 0;' '// read the file' 'const text = readFile(path);' 'const limit = 2;' > "$f"
+expect "a comment the edit kept, above code it kept, is not new" "" \
+  "$(on_edit "$f" "$(printf '%s\n' '// read the file' 'const text = readFile(path);' 'const limit = 1;')" "$(printf '%s\n' '// read the file' 'const text = readFile(path);' 'const limit = 2;')")"
+f="$sandbox/README.md"
+printf '%s\n' 'Intro.' '<!-- read the file -->' 'readFile' > "$f"
+expect "an edit of a file in no listed language" "" "$(on_edit "$f" 'readFile' "$(printf '%s\n' '<!-- read the file -->' 'readFile')")"
+f="$sandbox/doc.js"
+printf '%s\n' 'const first = 0;' '/**' ' * read the file' ' */' 'export const readFile = (path) => path;' > "$f"
+expect "an added JSDoc is left alone" "" "$(on_edit "$f" 'export const readFile = (path) => path;' "$(printf '%s\n' '/**' ' * read the file' ' */' 'export const readFile = (path) => path;')")"
+f="$sandbox/twice.js"
+printf '%s\n' 'const path = "x";' '// read the file' 'const text = readFile(path);' 'const other = 1;' '// read the file' 'const text = readFile(path);' > "$f"
+expect "a new text found twice in the file names the first" "forgerdr comments: $f: line 2: repeats the code below: «read the file». $rule" \
+  "$(on_edit "$f" 'const text = readFile(path);' "$(printf '%s\n' '// read the file' 'const text = readFile(path);')" | told)"
+f="$sandbox/multi.js"
+printf '%s\n' 'const path = "x";' 'const limit = 2;' '// read the file' 'const text = readFile(path);' > "$f"
+expect "a multi-edit names the comment one of its edits added" "forgerdr comments: $f: line 3: repeats the code below: «read the file». $rule" \
+  "$(jq -nc --arg path "$f" '{tool_name:"MultiEdit",tool_input:{file_path:$path,edits:[
+      {old_string:"const limit = 1;",new_string:"const limit = 2;"},
+      {old_string:"const text = readFile(path);",new_string:"// read the file\nconst text = readFile(path);"}]}}' | bash "$hook" | told)"
+expect "bad JSON prints nothing, on stdout or stderr" "" "$(printf 'not json' | bash "$hook" 2>&1)"
+expect "bad JSON exits 0" 0 "$(printf 'not json' | bash "$hook" >/dev/null 2>&1; printf '%s' "$?")"
+expect "an empty stdin prints nothing, on stdout or stderr" "" "$(bash "$hook" </dev/null 2>&1)"
+
+restating=('// read the file' 'const text = readFile(path);' '// parse the text' 'const data = parseText(text);'
+  '// count the rows' 'const rows = countRows(data);' '// sort the rows' 'const sorted = sortRows(rows);'
+  '// print the rows' 'printRows(sorted);' '// save the rows' 'saveRows(sorted);' '// close the file' 'closeFile(path);')
+f="$sandbox/five.js"
+printf '%s\n' 'const path = "x";' "${restating[@]:0:10}" > "$f"
+expect "a write outside any repo: every comment is new, and five notices print no count of more" "forgerdr comments: $f: line 2: repeats the code below: «read the file»; line 4: repeats the code below: «parse the text»; line 6: repeats the code below: «count the rows»; line 8: repeats the code below: «sort the rows»; line 10: repeats the code below: «print the rows». $rule" "$(on_write "$f" | told)"
+expect "a write outside any repo says nothing on stderr" "" "$(on_write "$f" 2>&1 >/dev/null)"
+
+repo="$sandbox/repo"
+git init -q "$repo"
+git -C "$repo" config user.name Test
+git -C "$repo" config user.email test@example.com
+printf '%s\n' 'const path = "x";' '// read the file' 'const text = readFile(path);' '' 'const limit = 1;' > "$repo/rows.js"
+printf '%s\n' 'const defaults = {};' '// Reads the config once,' '// before the first request.' 'const config = readConfig();' > "$repo/config.js"
+git -C "$repo" add rows.js config.js
+git -C "$repo" -c commit.gpgsign=false commit -q -m init
+f="$repo/rows.js"
+printf '%s\n' 'const path = "x";' '// read the file' 'const text = readFile(path);' '' 'const limit = 2;' > "$f"
+expect "a write of a file in git that only changes code with no comment above it" "" "$(on_write "$f")"
+f="$repo/config.js"
+printf '%s\n' 'const defaults = {};' '// Reads the config once,' '// before the first request.' 'const config = readConfig(defaults);' > "$f"
+expect "a write in git that changes the code under a comment: one notice, on its first line" "forgerdr comments: $f: line 2: comment above changed code: still true?: «Reads the config once,». $rule" "$(on_write "$f" | told)"
+f="$repo/new.js"
+printf '%s\n' 'const path = "x";' "${restating[@]}" > "$f"
+expect "a write of a file git does not track: five notices and how many more" "forgerdr comments: $f: line 2: repeats the code below: «read the file»; line 4: repeats the code below: «parse the text»; line 6: repeats the code below: «count the rows»; line 8: repeats the code below: «sort the rows»; line 10: repeats the code below: «print the rows» (2 more). $rule" "$(on_write "$f" | told)"
 [ "$failures" -eq 0 ] || exit 1

@@ -6,6 +6,10 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- After every Write, Edit or MultiEdit, the agent is told of each comment it just added that repeats the code below it or is commented-out code, and of a comment it left in place above code it changed, with the line and the comment, so it removes or updates it in the same edit. It only warns, never blocks. `hooks/comment-check.sh --all <file>...` lists the same candidates over whole files.
+
 ### Changed
 
 - The comment rule is now one rule in the standards: comments only where they are needed, and always current. A comment says what the code cannot, never repeats it, is never commented-out code nor a second copy of something kept elsewhere, and is updated or removed in the same edit as the code it describes. Comments a tool reads, directives, license headers, a script's `Usage:` header and the `forge:` mark stay outside it. Both reviewers check it in the same words, and the reviewer no longer speaks of front-end code only.
