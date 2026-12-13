@@ -24,6 +24,7 @@ import {
   CODE,
   codeRoom,
   codeWindow,
+  cutRuns,
   diffRows,
   feedbackOf,
   isControl,
@@ -33,7 +34,9 @@ import {
   shownShift,
   sideDelta,
   sideScroll,
+  windowRuns,
 } from "../herdr/mods/forgerdr/round.js";
+import { SYNTAX_KIND } from "../herdr/mods/forgerdr/syntax.js";
 
 /** @param {string} id @param {string} severity @param {object} [more] */
 const finding = (id, severity, more = {}) => ({
@@ -693,6 +696,56 @@ test("a line draws only what shows from where it is scrolled, so a minified file
   strictEqual(Math.round(shown.offset * 10) / 10, 3);
   deepStrictEqual(codeWindow("short", 0), { offset: 0, text: "short" });
   strictEqual(codeWindow("abcdef", 7.2 * 2).text, "cdef");
+});
+
+/** @param {string} kind @param {string} text */
+const run = (kind, text) => ({ kind, text });
+
+const TOTAL_RUNS = [
+  run(SYNTAX_KIND.keyword, "const"),
+  run(SYNTAX_KIND.plain, " total "),
+  run(SYNTAX_KIND.operator, "="),
+  run(SYNTAX_KIND.plain, " "),
+  run(SYNTAX_KIND.number, "42"),
+  run(SYNTAX_KIND.punctuation, ";"),
+];
+
+test("a line's syntax runs are cut to a stretch of its code, each piece keeping its kind", () => {
+  // From inside one run to inside another.
+  deepStrictEqual(cutRuns(TOTAL_RUNS, 2, 9), [
+    run(SYNTAX_KIND.keyword, "nst"),
+    run(SYNTAX_KIND.plain, " tot"),
+  ]);
+  // On a run's edges, nothing of the runs either side.
+  deepStrictEqual(cutRuns(TOTAL_RUNS, 12, 13), [
+    run(SYNTAX_KIND.operator, "="),
+  ]);
+  deepStrictEqual(cutRuns(TOTAL_RUNS, 0, 0), []);
+});
+
+test("a scrolled line's runs are what its code window shows, kinds kept: nothing past its end, nothing for an empty line", () => {
+  const code = TOTAL_RUNS.map(({ text }) => text).join("");
+  for (const shift of [0, 7, CODE.glyph * 3 + 2, CODE.glyph * 13, 500])
+    strictEqual(
+      windowRuns(TOTAL_RUNS, shift)
+        .map(({ text }) => text)
+        .join(""),
+      codeWindow(code, shift).text,
+    );
+  deepStrictEqual(windowRuns(TOTAL_RUNS, CODE.glyph * 3 + 2), [
+    run(SYNTAX_KIND.keyword, "st"),
+    ...TOTAL_RUNS.slice(1),
+  ]);
+  deepStrictEqual(windowRuns(TOTAL_RUNS, CODE.glyph * 40), []);
+  deepStrictEqual(windowRuns([], CODE.glyph * 2), []);
+  // A line longer than the window ends where the window does.
+  const long = [
+    run(SYNTAX_KIND.string, "x".repeat(CODE.visible * 2)),
+    run(SYNTAX_KIND.punctuation, ";"),
+  ];
+  deepStrictEqual(windowRuns(long, CODE.glyph * 10), [
+    run(SYNTAX_KIND.string, "x".repeat(CODE.visible)),
+  ]);
 });
 
 // A comment field as a Textarea leaves it once Enter has written its line break, before it reports the submit.

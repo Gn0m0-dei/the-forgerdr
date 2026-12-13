@@ -3,6 +3,7 @@
 //   herdr-app do tab.new --name gallery --mod forgerdr-dev --props '{"role":"gallery"}'
 import { h_flex, v_flex } from "gpui-base";
 import { div } from "gpui-kit";
+import { ZONE } from "../changes.js";
 import {
   FLOW_CELL,
   FLOW_MODE,
@@ -27,6 +28,7 @@ import {
   startButton,
   updateChip,
 } from "../kit/buttons.js";
+import { foldMark, headTool, noteLine } from "../kit/changes.js";
 import { agentChip, profileSwitch, statusChip } from "../kit/chips.js";
 import {
   cardFrame,
@@ -111,6 +113,7 @@ import {
 } from "../kit/tree.js";
 import { SECURITY_TONE } from "../security.js";
 import { SPECIAL_LOOK } from "../specials.js";
+import { SYNTAX_KIND } from "../syntax.js";
 
 /** @typedef {import("./role.js").Role} Role */
 /** @typedef {import("gpui-kit").NativeElement} NativeElement */
@@ -683,6 +686,31 @@ const reviewPieces = () =>
               kind: "add",
               new: 12,
               old: null,
+              runs: [
+                { kind: SYNTAX_KIND.plain, text: "    resolved" },
+                { kind: SYNTAX_KIND.punctuation, text: ":" },
+                { kind: SYNTAX_KIND.plain, text: " " },
+                { kind: SYNTAX_KIND.type, text: "HashMap" },
+                { kind: SYNTAX_KIND.operator, text: "<" },
+                { kind: SYNTAX_KIND.type, text: "GateId" },
+                { kind: SYNTAX_KIND.punctuation, text: "," },
+                { kind: SYNTAX_KIND.plain, text: " " },
+                { kind: SYNTAX_KIND.type, text: "Resolution" },
+                { kind: SYNTAX_KIND.operator, text: ">" },
+                { kind: SYNTAX_KIND.punctuation, text: "," },
+              ],
+              text: "    resolved: HashMap<GateId, Resolution>,",
+            }),
+          ),
+      )
+      .child(
+        div()
+          .h(20)
+          .child(
+            diffLine({
+              kind: "add",
+              new: 12,
+              old: null,
               text: "    resolved: HashMap<GateId, Resolution>,",
             }),
           ),
@@ -951,6 +979,16 @@ const gitPieces = () =>
       ),
   ]);
 
+const changesPieces = () =>
+  section("CHANGES", [
+    row([foldMark("+"), foldMark("−"), headTool(IDE_LABEL.panel, ZONE.ide)]),
+    v_flex()
+      .w(360)
+      .bg(tokens().bg1)
+      .child(noteLine("Folded for its size: 1200 lines", false))
+      .child(noteLine("The diff is too long: it is cut short.", true)),
+  ]);
+
 const page = () =>
   v_flex()
     .id("gallery")
@@ -968,6 +1006,7 @@ const page = () =>
     .child(reviewPieces())
     .child(securityPieces())
     .child(gitPieces())
+    .child(changesPieces())
     .child(sprites())
     .child(icons());
 

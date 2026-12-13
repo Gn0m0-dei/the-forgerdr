@@ -5,12 +5,13 @@
 // out; the roles make them controls and hand them their fields.
 import { h_flex, v_flex } from "gpui-base";
 import { div } from "gpui-kit";
-import { CODE, codeWindow } from "../round.js";
+import { CODE, codeWindow, windowRuns } from "../round.js";
+import { SYNTAX_KIND } from "../syntax.js";
 import { checkBox } from "./forms.js";
 import { workingDots } from "./motion.js";
 import { ICON, icon } from "./sprites.js";
 import { fill, text, wrapped } from "./text.js";
-import { NONE, tokens, withAlpha } from "./tokens.js";
+import { NONE, SYNTAX, tokens, withAlpha } from "./tokens.js";
 
 /** @typedef {import("gpui-kit").Color} Color */
 /** @typedef {import("gpui-kit").NativeElement} NativeElement */
@@ -19,6 +20,7 @@ import { NONE, tokens, withAlpha } from "./tokens.js";
 /** @typedef {import("../review.js").Proposal} Proposal */
 /** @typedef {import("../round.js").LineKind} LineKind */
 /** @typedef {import("../round.js").FileStatus} FileStatus */
+/** @typedef {import("../syntax.js").Run} Run */
 
 // How wide a finding's places may be in its row, in pixels, before they are cut short.
 const PLACE_MAX = 520;
@@ -742,14 +744,45 @@ const SIGN = { add: "+", ctx: " ", del: "-" };
  * @property {string} [plus] an id for the line, which then shows a + before its numbers under the pointer: a comment
  *   can be written on it. The app follows the pointer only over an element with an id
  * @property {number} [shift] how far its file's code is scrolled sideways, in layout px (round.js sideScroll)
+ * @property {Run[]} [runs] its code in runs of one syntax kind each (tokenizer.js tokenizeHunk), each drawn in its
+ *   kind's colour; without them the code is drawn in the text's colour
  */
 
 // The room the + takes before a line's numbers.
 const PLUS_WIDTH = CODE.plus;
 
 /**
- * One line of a diff: its old and new numbers, its sign and its code, lit green when added, red when removed. A long
- * line runs past the view's edge, and its file's code scrolls sideways under the numbers, which stay.
+ * The code a diff line shows: in its runs' colours when it has them, else in the text's. The runs are cut to the
+ * same characters as its text, one text each, side by side: the mono font puts each where the whole text would.
+ * @param {string} code
+ * @param {Run[] | undefined} runs
+ * @param {number} shift
+ * @param {Color} plain the text's colour
+ */
+const lineCode = (code, runs, shift, plain) => {
+  const shown = codeWindow(code, shift);
+  const drawn =
+    runs === undefined
+      ? text(shown.text, "mono", 12, plain)
+      : h_flex()
+          .flex_none()
+          .children(
+            windowRuns(runs, shift).map((run) =>
+              text(
+                run.text,
+                "mono",
+                12,
+                run.kind === SYNTAX_KIND.plain ? plain : SYNTAX[run.kind],
+              ),
+            ),
+          );
+  return drawn.ml(-shown.offset);
+};
+
+/**
+ * One line of a diff: its old and new numbers, its sign and its code, lit green when added, red when removed, the code
+ * coloured by its syntax when it comes with its runs. A long line runs past the view's edge, and its file's code
+ * scrolls sideways under the numbers, which stay.
  * @param {DiffLineProps} props
  */
 export const diffLine = ({
@@ -758,6 +791,7 @@ export const diffLine = ({
   new: now,
   text: code,
   plus,
+  runs,
   shift = 0,
 }) => {
   const k = tokens();
@@ -774,8 +808,6 @@ export const diffLine = ({
       .flex()
       .justify_end()
       .child(text(value === null ? "" : String(value), "mono", 12, k.muted));
-  // Only what shows from where its file is scrolled: a minified file's line costs what a short one does.
-  const shown = codeWindow(code, shift);
   const line = h_flex()
     .size_full()
     .items_center()
@@ -800,7 +832,8 @@ export const diffLine = ({
         .flex_1()
         .min_w(0)
         .overflow_hidden()
-        .child(text(shown.text, "mono", 12, k.fg).ml(-shown.offset)),
+        // Only what shows from where its file is scrolled: a minified file's line costs what a short one does.
+        .child(lineCode(code, runs, shift, k.fg)),
     );
   if (plus === undefined) return line;
   // A hover styles the element it is on and nothing inside it, a text's colour included. So the + is drawn in a sheet

@@ -36,7 +36,7 @@ import {
 import { ICON } from "../kit/sprites.js";
 import { landStamp, STAMP_PHASE, stampOver } from "../kit/stamp.js";
 import { wrapped } from "../kit/text.js";
-import { tokens } from "../kit/tokens.js";
+import { DIM, tokens } from "../kit/tokens.js";
 import {
   afterRead,
   auditLine,
@@ -499,7 +499,7 @@ export const security = (cx) => {
           .child(
             pending !== null && !busy && !stamped
               ? control(stampButton, "security-stamp", stampNow)
-              : stampButton.opacity(0.45),
+              : stampButton.opacity(DIM),
           )
           .child(
             lockNote(

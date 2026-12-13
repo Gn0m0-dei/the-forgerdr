@@ -7,7 +7,8 @@
 // no row the panel holds waits in the head. When an operation stops on conflicts, a strip lists the files, each with
 // its own menu, and offers to send them all to an AI session, to continue once none is left, or to abort.
 // The session bar's copy reads the refs and fetches origin (bridges/git-panel.js); this copy reads the graph in batches
-// of commits as the list nears its end, and lays out the rows in tasks: a long history takes longer than a render.
+// of commits as the list nears its end, and lays out the rows in tasks: a long history takes longer than a render. A
+// commit's diff is coloured by its syntax a few hunks at a time, those on screen first, in tasks (highlight.js).
 // biome-ignore lint/style/useNodejsImportProtocol: the herdr runtime names its module "crypto", not "node:crypto"
 import { randomUUID } from "crypto";
 import {
@@ -66,7 +67,6 @@ import {
   aheadBehind,
   busyOf,
   busyRows,
-  busyWords,
   COLUMN,
   COLUMN_ROW,
   checkoutItem,
@@ -75,6 +75,7 @@ import {
   commitAge,
   commitSubjects,
   conflictsPrompt,
+  detailListed,
   detailRows,
   failureText,
   fileFolded,
@@ -82,16 +83,19 @@ import {
   GRAPH,
   graphCheckoutItem,
   graphRows,
+  headWaiting,
   laneStart,
   repoOf,
   repoOptions,
   SPLIT,
   sessionsAt,
+  showDetail,
   splitWidth,
   storedSplit,
   subjectOf,
   TARGET,
 } from "../git-panel.js";
+import { colourer, colourRange } from "../highlight.js";
 import { KEY_BUTTON, keyButton } from "../kit/buttons.js";
 import { noteLine, sessionChoice, sessionRow } from "../kit/changes.js";
 import { control } from "../kit/control.js";
@@ -107,11 +111,10 @@ import { emptyState } from "../kit/panels.js";
 import { diffLine, fileHeader, hunkHead } from "../kit/review.js";
 import { ICON, icon, iconButton } from "../kit/sprites.js";
 import { fill, text, wrapped } from "../kit/text.js";
-import { tokens } from "../kit/tokens.js";
+import { DIM, tokens } from "../kit/tokens.js";
 import {
   codeRoom,
   longestLine,
-  parseDiff,
   sendableTo,
   shownShift,
   sideDelta,
@@ -139,6 +142,7 @@ import { openGitMenu, performGitAction } from "./git-menu.js";
 /** @typedef {import("../git-panel.js").RepoOption} RepoOption */
 /** @typedef {import("../git-panel.js").RepoRefs} RepoRefs */
 /** @typedef {import("../git-panel.js").DetailRow} DetailRow */
+/** @typedef {import("../highlight.js").HunkSpot} HunkSpot */
 /** @typedef {import("../kit/git-panel.js").RowBusy} RowBusy */
 /** @typedef {import("./role.js").Role} Role */
 
@@ -159,7 +163,6 @@ const DETAIL_LEAST = 160;
 const CONFLICTS_SHOWN = 5;
 // What the panel keeps in its own storage: the AI session the conflicts went to last, and the column's width.
 const STORE = Object.freeze({ column: "git.split", session: "git.session" });
-const DIM = 0.45;
 // The presses a double click is.
 const DOUBLE_CLICK = 2;
 // The panel's border, on each side.
@@ -285,6 +288,19 @@ const DETAIL_HEIGHT = {
 };
 
 /**
+ * Where the lines of a commit's diff show their hunks and lines, for their colours.
+ * @param {DetailRow[]} rows
+ * @param {string} sha the commit's
+ * @returns {HunkSpot[]}
+ */
+const detailSpots = (rows, sha) =>
+  rows.flatMap((row) =>
+    row.kind === "line"
+      ? [{ at: row.at, hunk: row.hunk, path: row.file.path, scope: sha }]
+      : [],
+  );
+
+/**
  * @param {AsyncContext} cx
  * @returns {Role}
  */
@@ -332,6 +348,13 @@ export const gitPanel = (cx) => {
   const graphScroll = VirtualListScrollHandle.new();
   const columnScroll = VirtualListScrollHandle.new();
   const detailScroll = VirtualListScrollHandle.new();
+  const colours = colourer(logError);
+
+  /** Closes the commit's diff, and lets go of its colours. */
+  const closeDetail = () => {
+    detail = null;
+    colours.follow([]);
+  };
 
   /** @returns {Shown | null} */
   const shownNow = () => {
@@ -515,7 +538,7 @@ export const gitPanel = (cx) => {
         const look = now === null ? "" : `${now.repo}\n${now.at}`;
         if (look !== seen || (showing && !shown)) {
           if (now?.repo !== graph.repo) {
-            detail = null;
+            closeDetail();
             // Another repository's rows: a branch of the same name there is not the one clicked.
             picked = "";
           }
@@ -540,6 +563,7 @@ export const gitPanel = (cx) => {
           drawnFrom = from;
           cx.notify();
         }
+        if (showing) colourDetail(cx);
       });
 
   /**
@@ -571,14 +595,15 @@ export const gitPanel = (cx) => {
     folds = new Map();
     detailShifts = new Map();
     cx.spawn(async (task) => {
-      try {
-        const files = parseDiff(await readShow(shown.repo, commit.sha)).files;
-        if (detail?.commit.sha !== commit.sha) return;
-        layDetail(files);
-      } catch (error) {
-        if (detail?.commit.sha !== commit.sha) return;
-        detail = { ...detail, error: String(error), loading: false };
-      }
+      await showDetail({
+        current: () => detail?.commit.sha === commit.sha,
+        fail: (error) => {
+          detail = { ...detail, error: String(error), loading: false };
+        },
+        lay: layDetail,
+        read: () => readShow(shown.repo, commit.sha),
+        rest: () => task.sleep(0),
+      });
       task.notify();
     });
     cx.notify();
@@ -602,7 +627,22 @@ export const gitPanel = (cx) => {
     const rows = detailRows(files, folds);
     const heights = rows.map((row) => DETAIL_HEIGHT[row.kind]);
     detailTops = topsOf(heights);
+    colours.follow(detailListed(rows, folds, detail.commit.sha));
     detail = { ...detail, error: "", heights, loading: false, rows };
+  };
+
+  /** Colours the hunks of the commit's diff on screen, and the ones just under them. @param {AsyncContext} cx */
+  const colourDetail = (cx) => {
+    if (detail === null || detail.loading) return;
+    const { start, end } = colourRange(
+      detailTops,
+      detailScroll.offset().y,
+      detailScroll.viewport_size().height,
+    );
+    colours.tick(
+      cx,
+      detailSpots(detail.rows.slice(start, end), detail.commit.sha),
+    );
   };
 
   /** The width a commit's diff shows its code in: the panel's, less its border. */
@@ -915,7 +955,7 @@ export const gitPanel = (cx) => {
                         keepGitPick(shown.forge.shown, one.repo);
                         picking = false;
                         search.set_value("");
-                        detail = null;
+                        closeDetail();
                         cx.notify();
                       },
                     ),
@@ -928,9 +968,7 @@ export const gitPanel = (cx) => {
         el.child(text(`${doing}…`, "ui", 12, k.muted)),
       )
       .children(
-        busy.head
-          .filter(({ waiting }) => waiting)
-          .map((one) => text(busyWords(one), "ui", 12, k.muted)),
+        headWaiting(busy.head).map((words) => text(words, "ui", 12, k.muted)),
       )
       .when(result?.ok === true && running === null, (el) =>
         el.child(
@@ -1433,6 +1471,7 @@ export const gitPanel = (cx) => {
           .child(
             diffLine({
               ...line,
+              runs: colours.runsOf(line),
               shift: shownShift(
                 detailShifts.get(file.path) ?? 0,
                 detailReach.get(file.path) ?? 0,
@@ -1478,7 +1517,7 @@ export const gitPanel = (cx) => {
               div().p(8).child(icon(ICON.close, k.muted)),
               "git-detail-close",
               (cx) => {
-                detail = null;
+                closeDetail();
                 cx.notify();
               },
             ),

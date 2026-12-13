@@ -1,4 +1,4 @@
-// The diffs' syntax colours (herdr/mods/forgerdr/syntax.js) under Node's own runner. Node is not herdr's runtime:
+// The diffs' syntax colours (herdr/mods/forgerdr/syntax.js and tokenizer.js) under Node's own runner. Node is not herdr's runtime:
 // herdr-app check covers that.
 // Run: node --test test/herdr-syntax.test.mjs
 // biome-ignore-all lint/suspicious/noTemplateCurlyInString: the inputs are Bash and JavaScript, whose ${ is their own
@@ -8,7 +8,7 @@ import { readdirSync, readFileSync } from "node:fs";
 import { test } from "node:test";
 import { LINE_KIND } from "../herdr/mods/forgerdr/round.js";
 
-// Timed before syntax.js loads, since its patterns run through the exec they find there: the longest single run of a
+// Timed before tokenizer.js loads, since its patterns run through the exec they find there: the longest single run of a
 // pattern is one herdr's time budget cannot cut short, so the time test below measures it too.
 const nativeExec = RegExp.prototype.exec;
 let slowestExec = 0;
@@ -20,8 +20,10 @@ RegExp.prototype.exec = new Proxy(nativeExec, {
     return found;
   },
 });
-const { LANGUAGE, languageOf, SYNTAX_KIND, SYNTAX_LIMIT, tokenizeHunk } =
-  await import("../herdr/mods/forgerdr/syntax.js");
+const { LANGUAGE, languageOf, SYNTAX_KIND, SYNTAX_LIMIT } = await import(
+  "../herdr/mods/forgerdr/syntax.js"
+);
+const { tokenizeHunk } = await import("../herdr/mods/forgerdr/tokenizer.js");
 
 const VENDOR = new URL("../herdr/mods/forgerdr/vendor/prism/", import.meta.url);
 
@@ -241,7 +243,7 @@ test("a hunk Prism throws on, here for running out of time, is reported once and
   );
 });
 
-// The patterns syntax.js rewrites so they stop early, each still colouring the ordinary code it coloured: [language,
+// The patterns tokenizer.js rewrites so they stop early, each still colouring the ordinary code it coloured: [language,
 // lines, [line, text, kind] of each run expected].
 const REWRITTEN = [
   [
@@ -756,4 +758,20 @@ test("the vendored Prism files are the ones the vendor README lists, byte for by
   deepStrictEqual(vendored, listed);
   ok(/Prism\]\(https:\/\/prismjs\.com\) 1\.30\.0/.test(readme));
   ok(/refractor\]\([^)]+\) 5\.0\.0/.test(readme));
+});
+
+test("Prism loads only when a hunk is coloured: tokenizer.js alone imports vendor/, and only highlight.js loads it, in a task", () => {
+  const mod = new URL("../herdr/mods/forgerdr/", import.meta.url);
+  const sources = readdirSync(mod, { recursive: true })
+    .map(String)
+    .filter((name) => name.endsWith(".js") && !name.startsWith("vendor/"))
+    .map((name) => [name, readFileSync(new URL(name, mod), "utf8")]);
+  /** @param {RegExp} pattern */
+  const holding = (pattern) =>
+    sources.filter(([, source]) => pattern.test(source)).map(([name]) => name);
+  deepStrictEqual(holding(/from "[./]*vendor\//), ["tokenizer.js"]);
+  deepStrictEqual(holding(/from "[./]*tokenizer\.js"/), []);
+  deepStrictEqual(holding(/(?<!typeof )import\("\.\/tokenizer\.js"\)/), [
+    "highlight.js",
+  ]);
 });
