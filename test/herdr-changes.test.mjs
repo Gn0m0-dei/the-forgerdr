@@ -1,15 +1,33 @@
 // The Changes panel's pure logic, which imports neither herdr nor gpui-kit, under Node's own runner.
 // Node is not herdr's runtime: herdr-app check and the gallery cover that.
 // Run: node --test test/herdr-changes.test.mjs
-import { deepStrictEqual, strictEqual } from "node:assert";
+import { deepStrictEqual, match, strictEqual } from "node:assert";
+import { execFileSync } from "node:child_process";
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  realpathSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { test } from "node:test";
+import { fileURLToPath } from "node:url";
 import {
   changesPrompt,
   checkoutsOf,
   checkoutsToRead,
   commentsIn,
+  discardAsk,
+  discardDone,
+  discardOf,
   gitOnly,
+  heldUnsaved,
   holdsWords,
+  hunkFile,
   layoutRows,
   matchSessions,
   openAtFirst,
@@ -23,6 +41,7 @@ import {
   SESSION_KIND,
   serializeComments,
   sessionOptions,
+  sessionsInFolders,
   shownForge,
   startRound,
   strayComments,
@@ -32,12 +51,15 @@ import {
   withComment,
   withoutComments,
   withoutSent,
+  workingOn,
   ZONE,
 } from "../herdr/mods/forgerdr/changes.js";
+import { discardFailure } from "../herdr/mods/forgerdr/git-panel.js";
 import {
   capRows,
   DIFF_LIMIT,
   diffLines,
+  diffRows,
   FILE_STATUS,
   parseDiff,
   startsFolded,
@@ -1052,5 +1074,489 @@ test("a file of more than a thousand lines starts folded and says why; unfolded 
   strictEqual(
     kinds(rowsWith(new Map([[key, true]]))),
     "repo checkout file file hunk line line line checkout checkout repo checkout",
+  );
+});
+
+/**
+ * The discards a list's rows offer, row by row: "file <path>", "hunk <path> <@@ line>", or "-" for none.
+ * @param {ReturnType<typeof panelRows>} rows
+ */
+const discards = (rows) =>
+  rows.map((row) => {
+    const discard = discardOf(row);
+    if (discard === null) return "-";
+    return discard.hunk === null
+      ? `file ${discard.file.path}`
+      : `hunk ${discard.file.path} ${discard.hunk.header}`;
+  });
+
+test("a right click discards a file's changes on its head, a hunk on its head or any of its lines, and nothing elsewhere", () => {
+  const rows = panelRows(
+    view({
+      comments: [
+        {
+          ...draft({
+            line: 1,
+            path: "src/total.js",
+            side: "new",
+            text: "let sum = 0;",
+          }),
+          id: "c1",
+        },
+      ],
+    }),
+  );
+  strictEqual(
+    kinds(rows),
+    "repo checkout file hunk line comment line line line file hunk line checkout checkout repo checkout",
+  );
+  deepStrictEqual(discards(rows), [
+    "-",
+    "-",
+    "file src/total.js",
+    "hunk src/total.js @@ -1,3 +1,3 @@",
+    "hunk src/total.js @@ -1,3 +1,3 @@",
+    "-",
+    "hunk src/total.js @@ -1,3 +1,3 @@",
+    "hunk src/total.js @@ -1,3 +1,3 @@",
+    "hunk src/total.js @@ -1,3 +1,3 @@",
+    "file src/refund.js",
+    "hunk src/refund.js @@ -0,0 +1 @@",
+    "hunk src/refund.js @@ -0,0 +1 @@",
+    "-",
+    "-",
+    "-",
+    "-",
+  ]);
+  strictEqual(discardOf(rows[3])?.top, API);
+  deepStrictEqual(discardOf(rows[4])?.hunk, DIFF.files[0].hunks[0]);
+});
+
+test("a file of a submodule is discarded in the submodule's own checkout", () => {
+  const kit = `${API}/vendor/kit`;
+  const rows = panelRows(
+    view({
+      loaded: new Map([[kit, { diff: DIFF, error: "" }]]),
+      openTops: new Set([kit]),
+    }),
+  );
+  const files = rows.filter((row) => row.kind === "file").map(discardOf);
+  deepStrictEqual(
+    files.map((discard) => [discard?.top, discard?.file.path]),
+    [
+      [kit, "src/total.js"],
+      [kit, "src/refund.js"],
+    ],
+  );
+});
+
+test("a submodule's entry offers nothing, a binary file only itself, and the hunk the diff's cap cut short nothing", () => {
+  const cut = parseDiff(
+    [
+      "diff --git a/vendor/kit b/vendor/kit",
+      "index 1111111..2222222 160000",
+      "--- a/vendor/kit",
+      "+++ b/vendor/kit",
+      "@@ -1 +1 @@",
+      "-Subproject commit 1111111",
+      "+Subproject commit 2222222",
+      "diff --git a/img/logo.png b/img/logo.png",
+      "index 3333333..4444444 100644",
+      "Binary files a/img/logo.png and b/img/logo.png differ",
+      "diff --git a/src/long.js b/src/long.js",
+      "--- a/src/long.js",
+      "+++ b/src/long.js",
+      "@@ -1,2 +1,2 @@",
+      "-const first = 1;",
+      "+const first = 2;",
+      " const second = 2;",
+      "@@ -40,3 +40,3 @@",
+      " const forty = 40;",
+      "-const fortyOne = 41;",
+      "\\ forgerdr: cut at 20000 lines",
+    ].join("\n"),
+  );
+  const rows = panelRows(
+    view({ loaded: new Map([[API, { diff: cut, error: "" }]]) }),
+  ).filter((row) => ["file", "hunk", "line"].includes(row.kind));
+  deepStrictEqual(discards(rows), [
+    "-",
+    "-",
+    "-",
+    "-",
+    "file img/logo.png",
+    "file src/long.js",
+    "hunk src/long.js @@ -1,2 +1,2 @@",
+    "hunk src/long.js @@ -1,2 +1,2 @@",
+    "hunk src/long.js @@ -1,2 +1,2 @@",
+    "hunk src/long.js @@ -1,2 +1,2 @@",
+    "-",
+    "-",
+    "-",
+  ]);
+});
+
+test("a hunk's head and its lines carry the hunk they are of", () => {
+  const rows = diffRows(DIFF.files, {
+    collapsed: new Set(),
+    composing: null,
+    outdated: [],
+    placed: new Map(),
+  });
+  deepStrictEqual(
+    rows.map((row) =>
+      row.kind === "hunk" || row.kind === "line"
+        ? DIFF.files.flatMap((file) => file.hunks).indexOf(row.hunk)
+        : row.kind,
+    ),
+    ["file", 0, 0, 0, 0, 0, "file", 1, 1],
+  );
+});
+
+test("a hunk's file is its header line, then each line with its space, - or +, each ending in a newline", () => {
+  strictEqual(
+    hunkFile(DIFF.files[0].hunks[0]),
+    [
+      "@@ -1,3 +1,3 @@",
+      " let sum = 0;",
+      "-for (const line of lines) {",
+      "+for (let index = 0; index < lines.length; index += 1) {",
+      " }",
+      "",
+    ].join("\n"),
+  );
+  strictEqual(
+    hunkFile(DIFF.files[1].hunks[0]),
+    "@@ -0,0 +1 @@\n+export const refund = 1;\n",
+  );
+});
+
+test("a hunk's file is what bin/forge-git.sh takes back: built from bin/forge-changes.sh's diff, the hunk goes and the rest stays", () => {
+  const bin = fileURLToPath(new URL("../bin/", import.meta.url));
+  const sandbox = realpathSync(
+    mkdtempSync(join(tmpdir(), "forgerdr-discard-")),
+  );
+  try {
+    const env = {
+      ...process.env,
+      GIT_CONFIG_GLOBAL: join(sandbox, "gitconfig"),
+      GIT_CONFIG_NOSYSTEM: "1",
+      XDG_STATE_HOME: join(sandbox, "state"),
+    };
+    const repo = join(sandbox, "shop");
+    mkdirSync(repo);
+    /** @param {string[]} args */
+    const git = (...args) =>
+      execFileSync("git", ["-C", repo, ...args], { env });
+    /** @param {string} name */
+    const read = (name) => readFileSync(join(repo, name), "utf8");
+    /** @param {string} name @param {string} text */
+    const write = (name, text) => writeFileSync(join(repo, name), text);
+    git("init", "-q");
+    git("config", "user.name", "tester");
+    git("config", "user.email", "tester@example.com");
+    const numbers = Array.from({ length: 20 }, (_, line) => `line ${line + 1}`);
+    write("numbers.txt", `${numbers.join("\n")}\n`);
+    write("tail.txt", "no newline at its end");
+    write("wide.txt", `${"x".repeat(5000)}\n`);
+    write("gone.txt", "kept in HEAD\n");
+    git("add", "-A");
+    git("commit", "-qm", "first");
+    write(
+      "numbers.txt",
+      `${numbers.with(1, "two").with(17, "eighteen").join("\n")}\n`,
+    );
+    write("tail.txt", "another end, with no newline either");
+    write("wide.txt", `${"y".repeat(5000)}\n`);
+    write("new.txt", "a file of its own\n");
+    rmSync(join(repo, "gone.txt"));
+
+    const shown = parseDiff(
+      execFileSync("bash", [join(bin, "forge-changes.sh"), "diff", repo], {
+        encoding: "utf8",
+        env,
+      }),
+    );
+    const rows = panelRows(
+      view({
+        loaded: new Map([[repo, { diff: shown, error: "" }]]),
+        openTops: new Set([repo]),
+        tree: [
+          {
+            name: "shop",
+            repo,
+            worktrees: [
+              {
+                branch: "main",
+                files: 5,
+                main: true,
+                submodules: [],
+                top: repo,
+              },
+            ],
+          },
+        ],
+      }),
+    );
+    const hunks = rows
+      .filter((row) => row.kind === "hunk")
+      .map((row) => discardOf(row));
+    deepStrictEqual(
+      hunks.map((discard) => discard?.file.path),
+      [
+        "gone.txt",
+        "numbers.txt",
+        "numbers.txt",
+        "tail.txt",
+        "wide.txt",
+        "new.txt",
+      ],
+    );
+    const discarded = join(
+      sandbox,
+      "state",
+      "forgerdr",
+      "changes",
+      "discarded",
+    );
+    /** @param {import("../herdr/mods/forgerdr/changes.js").Discard | null | undefined} discard */
+    const discardHunk = (discard) => {
+      if (discard?.hunk == null) throw new Error("no hunk offered");
+      const file = join(sandbox, "hunk");
+      writeFileSync(file, hunkFile(discard.hunk));
+      const kept = execFileSync(
+        "bash",
+        [
+          join(bin, "forge-git.sh"),
+          "run",
+          discard.top,
+          "discard-hunk",
+          discard.file.path,
+          file,
+        ],
+        { encoding: "utf8", env },
+      ).trim();
+      strictEqual(join(kept, ".."), discarded);
+    };
+
+    discardHunk(hunks[0]);
+    strictEqual(read("gone.txt"), "kept in HEAD\n");
+    discardHunk(hunks[1]);
+    deepStrictEqual(
+      [read("numbers.txt").split("\n")[1], read("numbers.txt").split("\n")[17]],
+      ["line 2", "eighteen"],
+    );
+    discardHunk(hunks[3]);
+    strictEqual(read("tail.txt"), "no newline at its end");
+    // Its line is past what the diff shows whole: the hunk's file holds it cut as the panel showed it.
+    match(
+      hunkFile(hunks[4]?.hunk ?? { header: "", lines: [] }),
+      /… \(line cut\)/,
+    );
+    discardHunk(hunks[4]);
+    strictEqual(read("wide.txt"), `${"x".repeat(5000)}\n`);
+    discardHunk(hunks[5]);
+    strictEqual(existsSync(join(repo, "new.txt")), false);
+    strictEqual(git("status", "--porcelain").toString(), " M numbers.txt\n");
+  } finally {
+    rmSync(sandbox, { force: true, recursive: true });
+  }
+});
+
+/** @param {object} [more] */
+const fileDiscard = (more = {}) => ({
+  file: DIFF.files[0],
+  hunk: null,
+  top: API,
+  ...more,
+});
+
+test("the question before a discard names what goes and says a copy is kept first", () => {
+  deepStrictEqual(discardAsk(fileDiscard(), { agent: null, unsaved: false }), {
+    words: {
+      confirm: "Discard",
+      lines: [
+        { file: true, text: "src/total.js" },
+        {
+          file: false,
+          text: "Every change to it goes, staged or not: it goes back to what HEAD holds.",
+        },
+        {
+          file: false,
+          text: "A copy is kept first, in forgerdr's state folder.",
+        },
+      ],
+      title: "Discard a file's changes",
+    },
+  });
+  const hunk = discardAsk(fileDiscard({ hunk: DIFF.files[0].hunks[0] }), {
+    agent: null,
+    unsaved: false,
+  });
+  deepStrictEqual("words" in hunk ? hunk.words.lines.slice(0, 2) : null, [
+    { file: true, text: "src/total.js @@ -1,3 +1,3 @@" },
+    { file: false, text: "This hunk goes; the file's other changes stay." },
+  ]);
+  strictEqual("words" in hunk ? hunk.words.title : "", "Discard a hunk");
+  const added = { file: DIFF.files[1], top: API };
+  const whole = discardAsk(
+    { ...added, hunk: null },
+    { agent: null, unsaved: false },
+  );
+  const its = discardAsk(
+    { ...added, hunk: DIFF.files[1].hunks[0] },
+    { agent: null, unsaved: false },
+  );
+  const gone = parseDiff(
+    [
+      "diff --git a/src/old.js b/src/old.js",
+      "deleted file mode 100644",
+      "--- a/src/old.js",
+      "+++ /dev/null",
+      "@@ -1,2 +0,0 @@",
+      "-const old = 1;",
+      "-export default old;",
+    ].join("\n"),
+  ).files[0];
+  const deleted = discardAsk(
+    { file: gone, hunk: null, top: API },
+    { agent: null, unsaved: false },
+  );
+  const itsLines = discardAsk(
+    { file: gone, hunk: gone.hunks[0], top: API },
+    { agent: null, unsaved: false },
+  );
+  deepStrictEqual(
+    [whole, its, deleted, itsLines].map((ask) =>
+      "words" in ask ? ask.words.lines[1].text : "",
+    ),
+    [
+      "A new file: it is deleted.",
+      "It is all of this new file: the file is deleted.",
+      "A deleted file: it comes back as HEAD holds it.",
+      "It is all of this deleted file: it comes back as HEAD holds it.",
+    ],
+  );
+});
+
+test("the question names the AI session at work where the discard changes files, and goes ahead all the same", () => {
+  const ask = discardAsk(fileDiscard(), {
+    agent: "Claude · api",
+    unsaved: false,
+  });
+  deepStrictEqual(
+    "words" in ask ? [ask.words.confirm, ask.words.lines.at(-1)] : null,
+    ["Discard", { file: false, text: `Claude · api is at work in ${API}.` }],
+  );
+});
+
+test("a file the IDE holds unsaved is not discarded: the dialog says to save or close it there first", () => {
+  const refused = discardAsk(fileDiscard(), { agent: null, unsaved: true });
+  deepStrictEqual(refused, {
+    refused:
+      "The IDE holds it unsaved: save or close it there first, then discard it.",
+  });
+  deepStrictEqual(
+    "refused" in refused
+      ? discardFailure(fileDiscard(), refused.refused)
+      : null,
+    {
+      lines: [
+        { file: true, text: "src/total.js" },
+        {
+          file: false,
+          text: "The IDE holds it unsaved: save or close it there first, then discard it.",
+        },
+      ],
+      title: "Can't discard a file's changes",
+    },
+  );
+  // What the IDE holds is unknown: the question says so, and the discard is the human's.
+  const unknown = discardAsk(fileDiscard(), { agent: null, unsaved: null });
+  deepStrictEqual("words" in unknown ? unknown.words.lines.at(-1) : null, {
+    file: false,
+    text: "What the IDE holds unsaved here could not be read: if it has this file open with changes, save or close it there first.",
+  });
+});
+
+test("the IDE holds a file unsaved when its ttt on the file's checkout lists it; unknown when that ttt was not read", () => {
+  const file = `${API}/src/total.js`;
+  strictEqual(heldUnsaved(null, file), false);
+  strictEqual(heldUnsaved({ name: "ide-api", unsaved: [file] }, file), true);
+  strictEqual(
+    heldUnsaved({ name: "ide-api", unsaved: [`${API}/src/refund.js`] }, file),
+    false,
+  );
+  strictEqual(heldUnsaved({ name: "ide-api", unsaved: null }, file), null);
+});
+
+/** @param {string} title @param {import("herdr").Status} status */
+const session = (title, status) => ({
+  kind: "session",
+  sendable: true,
+  status,
+  terminal: title,
+  title,
+  where: "",
+});
+
+test("the AI session at work where a discard changes files: in its checkout, or in the one a submodule is in", () => {
+  const at = new Map([
+    [API, [session("idle api", "idle"), session("Claude · api", "working")]],
+    [REFUNDS, [session("Claude · refunds", "done")]],
+  ]);
+  const sessions = { at, inFolders: new Map() };
+  const checkouts = checkoutsOf(TREE);
+  strictEqual(workingOn(checkouts, API, sessions), "Claude · api");
+  strictEqual(
+    workingOn(checkouts, `${API}/vendor/kit`, sessions),
+    "Claude · api",
+  );
+  strictEqual(workingOn(checkouts, REFUNDS, sessions), null);
+  strictEqual(workingOn(checkouts, WEB, sessions), null);
+  at.set(REFUNDS, [session("Claude · refunds", "blocked")]);
+  strictEqual(workingOn(checkouts, REFUNDS, sessions), "Claude · refunds");
+});
+
+test("a session whose space is a parent folder of repositories works in every checkout under that folder", () => {
+  const inFolders = sessionsInFolders(
+    [
+      session("Claude · shop", "working"),
+      session("Claude · notes", "working"),
+      session("Claude · web", "working"),
+    ],
+    {
+      "Claude · notes": "space-notes",
+      "Claude · shop": "space-shop",
+      "Claude · web": "space-web",
+    },
+    { "space-notes": null, "space-shop": null, "space-web": { top: WEB } },
+    {
+      "space-notes": { repos: ["/work/notes/wiki"], root: "/work/notes" },
+      "space-shop": { repos: [API, WEB], root: "/work/shop" },
+    },
+  );
+  deepStrictEqual([...inFolders.keys()], ["/work/shop", "/work/notes"]);
+  const sessions = { at: new Map(), inFolders };
+  const checkouts = checkoutsOf(TREE);
+  strictEqual(workingOn(checkouts, API, sessions), "Claude · shop");
+  strictEqual(
+    workingOn(checkouts, `${API}/vendor/kit`, sessions),
+    "Claude · shop",
+  );
+  // A worktree outside the parent folder is not under it.
+  strictEqual(workingOn(checkouts, REFUNDS, sessions), null);
+});
+
+test("a discard done says what went and where its copy is", () => {
+  const kept =
+    "/home/someone/.local/state/forgerdr/changes/discarded/20261213T101500Z-api-src_total.js.Ab12Cd";
+  strictEqual(
+    discardDone(fileDiscard(), kept),
+    `Discarded src/total.js: a copy is in ${kept}`,
+  );
+  strictEqual(
+    discardDone(fileDiscard({ hunk: DIFF.files[0].hunks[0] }), kept),
+    `Discarded a hunk of src/total.js: a copy is in ${kept}`,
   );
 });

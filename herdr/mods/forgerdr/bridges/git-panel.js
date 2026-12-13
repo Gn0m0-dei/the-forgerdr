@@ -2,7 +2,8 @@
 // refs of each repository of the shown forge, read by the session bar's copy (it always shows) whenever their git
 // changes, every so often and after the fetch it makes in the background, and published to every copy; a repository's
 // graph and a commit's diff, read by the panel; the orders the menu and the dialog leave, which the panel runs one at a
-// time, and what came of the last one; the repository picked by hand in each space.
+// time, and what came of the last one; the repository picked by hand in each space; and the Changes panel's discards,
+// run at once.
 import { exec, setShared, shared, spaces, watchFolder, window } from "herdr";
 import {
   removesWorktree,
@@ -276,6 +277,32 @@ export const runOrder = async (order) => {
     };
   } catch (error) {
     return { id, message: String(error), ok: false, retry: [], top };
+  }
+};
+
+/**
+ * What an operation run at once answered: whether it was done, and what it printed, else git's words for why not.
+ * @typedef {{ ok: boolean, said: string }} RunAnswer
+ */
+
+/**
+ * Runs a discard of the Changes panel through forge-git.sh run at once, outside the panel's orders: the Changes panel
+ * holds what goes, a hunk too long for the orders' shared list. Where forge-git.sh kept a copy of what went, or why
+ * nothing went; never throws.
+ * @param {string} top the file's checkout
+ * @param {string[]} args the operation (GIT_OP.discard or GIT_OP.discardHunk) and its arguments
+ * @returns {Promise<RunAnswer>}
+ */
+export const runDiscard = async (top, args) => {
+  try {
+    const result = await exec("bash", [SCRIPT, "run", top, ...args], {
+      timeout: TIMEOUT.read,
+    });
+    return result.code === 0
+      ? { ok: true, said: result.stdout.trim() }
+      : { ok: false, said: failure(result) };
+  } catch (error) {
+    return { ok: false, said: String(error) };
   }
 };
 

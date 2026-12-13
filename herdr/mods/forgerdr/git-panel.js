@@ -1,7 +1,7 @@
 // The Git panel: a repository's commit graph drawn in lanes, its branches, origin's, its tags and stashes
 // (bin/forge-git.sh), what a right click offers on each, which of those ask first, the rows its orders keep busy, the
 // rows of a commit's diff, and the conflicts of an operation that stopped. Pure: Node tests it (test/herdr-git.test.mjs).
-import { deepestHolder } from "./changes.js";
+import { deepestHolder, discardedLine, discardLabel } from "./changes.js";
 import { counted } from "./format.js";
 import {
   capRows,
@@ -12,6 +12,7 @@ import {
   startsFolded,
 } from "./round.js";
 
+/** @typedef {import("./changes.js").Discard} Discard */
 /** @typedef {import("./changes.js").SessionOption} SessionOption */
 /** @typedef {import("./changes.js").TreeRepo} TreeRepo */
 /** @typedef {import("./ide.js").Editor} Editor */
@@ -257,6 +258,8 @@ export const GIT_OP = Object.freeze({
   deleteForce: "delete-force",
   deleteRemote: "delete-remote",
   detach: "detach",
+  discard: "discard",
+  discardHunk: "discard-hunk",
   fastForward: "fast-forward",
   merge: "merge",
   ours: "ours",
@@ -1620,6 +1623,24 @@ export const failureText = ({ label, op }, message) => ({
   }),
   title: `Can't ${MAKE[op] ?? ""}${label.charAt(0).toLowerCase()}${label.slice(1)}`,
 });
+
+/**
+ * What the dialog says when a discard of the Changes panel is refused or fails: as failureText, what would have gone
+ * first.
+ * @param {Discard} discard
+ * @param {string} message why (changes.js discardAsk, or forge-git.sh's words)
+ * @returns {FailureText}
+ */
+export const discardFailure = (discard, message) => {
+  const { lines, title } = failureText(
+    {
+      label: discardLabel(discard),
+      op: discard.hunk === null ? GIT_OP.discard : GIT_OP.discardHunk,
+    },
+    message,
+  );
+  return { lines: [discardedLine(discard), ...lines], title };
+};
 
 /**
  * An order the menu, the dialog or the panel leaves: a command, in a repository, under a fresh id, what it acts on (null

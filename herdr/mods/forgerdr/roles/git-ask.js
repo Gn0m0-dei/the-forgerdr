@@ -4,12 +4,15 @@
 // order only on its yes. It also asks a name: of a new branch or tag, a branch's new one, origin's branch a branch
 // follows (git-panel.js nameText, nameOrder). And it tells an operation that could not be done, and why, in git's own
 // words (git-panel.js failureText), with a terminal to run it in when origin asked for credentials: nothing long stays
-// in the panel. Esc and Cancel leave everything as it was; Enter never says yes to a loss.
+// in the panel. It asks too before the Changes panel throws away a file's changes or a hunk (changes.js discardAsk):
+// its yes goes to that panel, which holds what goes and runs it, as a confirm's goes to the Git panel's orders. Esc and
+// Cancel leave everything as it was; Enter never says yes to a loss.
 // biome-ignore lint/style/useNodejsImportProtocol: the herdr runtime names its module "crypto", not "node:crypto"
 import { randomUUID } from "crypto";
 import { h_flex, Input, InputState, v_flex } from "gpui-base";
 import { div } from "gpui-kit";
 import { closeOverlay, openOverlay, props, run } from "herdr";
+import { sayDiscard } from "../bridges/changes.js";
 import { pushOrder } from "../bridges/git-panel.js";
 import { askText, nameOrder, nameText } from "../git-panel.js";
 import { KEY_BUTTON, keyButton } from "../kit/buttons.js";
@@ -33,10 +36,11 @@ import { MOD } from "../name.js";
  * What the dialog asks or tells: a yes to an order; a name for an operation on a subject (a commit, a branch), its
  * field filled in first with value, its order acting on the row the menu was opened on; an operation that failed, with
  * the argv of a terminal tab to run it in when origin asked for credentials, in the checkout's folder and the space
- * shown.
+ * shown; a yes to the discard the Changes panel asked under an id, in its words.
  * @typedef {{ kind: "confirm", ask: Ask, order: Omit<GitOrder, "at"> }
  *   | { kind: "name", op: NameOp, subject: string, value: string, repo: string, top: string, on: GitSubject | null }
- *   | { kind: "failed", failure: FailureText, retry: string[], folder: string, space: string }} GitAskTarget
+ *   | { kind: "failed", failure: FailureText, retry: string[], folder: string, space: string }
+ *   | { kind: "discard", id: string, words: Words }} GitAskTarget
  */
 
 /**
@@ -72,6 +76,7 @@ const said = (line) => ({ file: false, text: line });
  * @returns {Words}
  */
 const wordsOf = (target) => {
+  if (target.kind === "discard") return target.words;
   if (target.kind === "failed")
     return {
       confirm: "OK",
@@ -171,6 +176,12 @@ export const gitAsk = (cx) => {
     close();
   };
 
+  const discard = () => {
+    if (given?.kind !== "discard") return;
+    sayDiscard(given.id);
+    close();
+  };
+
   // Runs the operation that failed in a terminal tab, where git may ask for the credentials origin wanted.
   const inTerminal = () => {
     if (given?.kind !== "failed") return;
@@ -184,7 +195,7 @@ export const gitAsk = (cx) => {
   };
 
   /** What the yes does, by the dialog's kind. @type {Record<GitAskTarget["kind"], () => void>} */
-  const YES = { confirm, failed: close, name: create };
+  const YES = { confirm, discard, failed: close, name: create };
 
   /** @param {Context} _cx */
   const render = (_cx) => {
@@ -291,7 +302,7 @@ export const gitAsk = (cx) => {
             .child(
               control(
                 keyButton(
-                  given.kind === "confirm"
+                  given.kind === "confirm" || given.kind === "discard"
                     ? KEY_BUTTON.warn
                     : KEY_BUTTON.primary,
                   words.confirm,

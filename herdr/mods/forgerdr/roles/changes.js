@@ -9,6 +9,10 @@
 // of their own (gpui-kit refuses them there), so one click handler for the list tells the row by its key, and what
 // was pressed in it (a comment's ✕, a checkout's tools, a file's IDE button, the buttons of the field a comment is
 // written in, which is a row too) by where the press landed (changes.js rowPart).
+// A right click on a file's head throws away its changes, on a hunk's head or one of its lines that hunk, after the
+// Git panel's dialog asks (git-ask.js): it names what goes and the AI session at work there, and refuses a file the
+// IDE holds unsaved. Its yes comes back here, which holds what goes, and the panel runs it through forge-git.sh, which
+// keeps a copy first: the panel's head tells where, or the dialog what failed.
 // The session bar's copy reads the forge (bridges/changes.js), so this copy shows what it published and reads the diffs
 // of the checkouts unfolded here.
 
@@ -28,13 +32,16 @@ import {
 import { div } from "gpui-kit";
 import { checking, panes, spaces } from "herdr";
 import {
+  askChanges,
   changeComments,
+  discardChange,
   readChanges,
   readComments,
   readDiff,
+  tookDiscard,
 } from "../bridges/changes.js";
 import { readFolders, readSpacesGit } from "../bridges/git.js";
-import { openInIde } from "../bridges/ide.js";
+import { openInIde, readIdeUnsaved } from "../bridges/ide.js";
 import {
   keepPanelMaximized,
   panelOnShow,
@@ -50,7 +57,11 @@ import {
   checkoutsOf,
   checkoutsToRead,
   commentsIn,
+  discardAsk,
+  discardDone,
+  discardOf,
   fileKey,
+  heldUnsaved,
   layoutRows,
   matchSessions,
   openAtFirst,
@@ -63,6 +74,7 @@ import {
   rowAt,
   rowPart,
   sessionOptions,
+  sessionsInFolders,
   shownForge,
   startRound,
   summaryOf,
@@ -70,10 +82,18 @@ import {
   withComment,
   withoutComments,
   withoutSent,
+  workingOn,
   ZONE,
 } from "../changes.js";
 import { counted } from "../format.js";
-import { IDE_LABEL, ideCheckoutAt, ideCheckouts } from "../ide.js";
+import { discardFailure, sessionsAt } from "../git-panel.js";
+import {
+  IDE_LABEL,
+  ideCheckoutAt,
+  ideCheckouts,
+  ideOn,
+  liveIdes,
+} from "../ide.js";
 import { saveUnlessShift } from "../input.js";
 import { KEY_BUTTON, keyButton } from "../kit/buttons.js";
 import {
@@ -103,12 +123,14 @@ import {
   sideScroll,
 } from "../round.js";
 import { SIDE_PANEL } from "../sessions.js";
+import { openGitAsk } from "./git-ask.js";
 
 /** @typedef {import("gpui-kit").AsyncContext} AsyncContext */
 /** @typedef {import("gpui-kit").Context} Context */
 /** @typedef {import("gpui-kit").NativeElement} NativeElement */
 /** @typedef {import("../changes.js").ChangeComment} ChangeComment */
 /** @typedef {import("../changes.js").CommentDraft} CommentDraft */
+/** @typedef {import("../changes.js").Discard} Discard */
 /** @typedef {import("../changes.js").Loaded} Loaded */
 /** @typedef {import("../changes.js").LoaderParts} LoaderParts */
 /** @typedef {import("../changes.js").PanelRow} PanelRow */
@@ -136,6 +158,11 @@ const PIN_EVERY = 120;
 /**
  * A comment being written: the line it is on; its id when it is one already kept, whose words are being changed.
  * @typedef {{ on: Omit<CommentDraft, "body">, id: string | null }} Editing
+ */
+
+/**
+ * The discard the dialog asks about, and the id its yes comes back under.
+ * @typedef {{ id: string, discard: Discard }} AskedDiscard
  */
 
 /** @returns {string} the session picked last, "" for none */
@@ -189,6 +216,8 @@ export const changes = (cx) => {
   let width = WIDTH;
   // Where the last press landed in the list, in layout px: what was pressed in a row is told by it.
   let pressed = { x: 0, y: 0 };
+  /** @type {AskedDiscard | null} */
+  let asked = null;
   const composer = TextareaState.new({
     placeholder: "Comment on this line…",
     rows: EDITOR_LINES,
@@ -337,6 +366,11 @@ export const changes = (cx) => {
   const syncing = checking()
     ? null
     : cx.timer.every(SYNC_EVERY, (cx) => {
+        if (asked !== null && tookDiscard(asked.id)) {
+          const { discard } = asked;
+          asked = null;
+          discardNow(discard, cx);
+        }
         const at = readChanges()?.at ?? 0;
         const forge = forgeNow();
         const tree = treeNow();
@@ -592,6 +626,107 @@ export const changes = (cx) => {
     redraw(cx);
   };
 
+  /**
+   * The AI session at work where a discard in a checkout changes files, by its title (changes.js workingOn).
+   * @param {ShownForge} forge
+   * @param {string} top
+   */
+  const workingNow = (forge, top) => {
+    const agents = readAgents();
+    const places = readSpacesGit();
+    const options = sessionOptions(
+      agents,
+      readTerminals(),
+      forge.spaces,
+      places,
+    );
+    const spaceOf = Object.fromEntries(
+      agents.map((agent) => [agent.address, agent.space]),
+    );
+    return workingOn(checkoutsOf(treeNow() ?? []), top, {
+      at: sessionsAt(options, spaceOf, places),
+      inFolders: sessionsInFolders(options, spaceOf, places, readFolders()),
+    });
+  };
+
+  /**
+   * Whether the IDE holds a file unsaved: the live ttt open on its checkout lists it, a submodule's file on its
+   * superproject's, which the IDE edits it from.
+   * @param {Discard} discard
+   */
+  const unsavedNow = ({ file, top }) =>
+    heldUnsaved(
+      ideOn(
+        liveIdes(readTerminals()),
+        readIdeUnsaved(),
+        ideCheckoutAt(ideCheckouts(treeNow() ?? []), top) ?? top,
+      ),
+      `${top}/${file.path}`,
+    );
+
+  /**
+   * Asks before a discard, or says why it is refused (changes.js discardAsk).
+   * @param {Discard} discard
+   * @param {ShownForge} forge
+   */
+  const askDiscard = (discard, forge) => {
+    const ask = discardAsk(discard, {
+      agent: workingNow(forge, discard.top),
+      unsaved: unsavedNow(discard),
+    });
+    if ("refused" in ask) {
+      openGitAsk({
+        failure: discardFailure(discard, ask.refused),
+        folder: discard.top,
+        kind: "failed",
+        retry: [],
+        space: "",
+      });
+      return;
+    }
+    asked = { discard, id: randomUUID() };
+    openGitAsk({ id: asked.id, kind: "discard", words: ask.words });
+  };
+
+  /**
+   * What a right click on a row of the list does: asks before throwing away what the row offers, when it offers any.
+   * @param {string} key the row's
+   * @param {ShownForge} forge
+   */
+  const rightClicked = (key, forge) => {
+    const row = drawn?.byKey.get(key);
+    const discard = row === undefined ? null : discardOf(row);
+    if (discard !== null) askDiscard(discard, forge);
+  };
+
+  /**
+   * Runs the discard the dialog said yes to: the panel's head tells where its copy went, the dialog why nothing went.
+   * The checkout is read again at once, as its watch may be one the app could not keep.
+   * @param {Discard} discard
+   * @param {AsyncContext} cx
+   */
+  const discardNow = (discard, cx) => {
+    working += 1;
+    failed = "";
+    notice = "";
+    cx.spawn(async (task) => {
+      const done = await discardChange(discard);
+      working -= 1;
+      if ("kept" in done) notice = discardDone(discard, done.kept);
+      else
+        openGitAsk({
+          failure: done.failure,
+          folder: discard.top,
+          kind: "failed",
+          retry: [],
+          space: "",
+        });
+      askChanges();
+      task.notify();
+    });
+    cx.notify();
+  };
+
   /** @param {SessionOption} option @param {Context} cx */
   const pick = (option, cx) => {
     if (!option.sendable) return;
@@ -779,11 +914,12 @@ export const changes = (cx) => {
   /**
    * The heads pinned over the list's top while it is scrolled past them: the repository, the checkout and the file of
    * what shows there, each under the one before, so what is being read can be folded without scrolling back. They
-   * are no rows of the list, so each takes its own clicks.
+   * are no rows of the list, so each takes its own clicks; a file's takes its right click too, as its row does.
    * @param {Drawn} list
+   * @param {ShownForge} forge
    * @returns {NativeElement[]}
    */
-  const pinned = (list) => {
+  const pinned = (list, forge) => {
     const k = tokens();
     /** @type {NativeElement[]} */
     const heads = [];
@@ -867,7 +1003,10 @@ export const changes = (cx) => {
           redraw(cx);
           settle(file.key, ROW_HEIGHT.repo + ROW_HEIGHT.checkout);
         },
-      ),
+      ).on_mouse_down("right", (_event, cx) => {
+        cx.stop_propagation();
+        if (file.discard !== null) askDiscard(file.discard, forge);
+      }),
     );
     return heads;
   };
@@ -1043,7 +1182,7 @@ export const changes = (cx) => {
     const summary = summaryOf(tree, comments);
     const list = drawn;
     if (list === null) return root;
-    const heads = pinned(list);
+    const heads = pinned(list, forge);
     return root
       .child(
         v_flex()
@@ -1128,7 +1267,8 @@ export const changes = (cx) => {
             )
               .track_scroll(scroll)
               .size_full()
-              .on_item_click((key, cx) => clicked(key, forge.key, cx)),
+              .on_item_click((key, cx) => clicked(key, forge.key, cx))
+              .on_item_secondary_click((key) => rightClicked(key, forge)),
           )
           // Over the list, so it hears a wheel before the list does, which takes the event once it scrolls at all: a
           // sideways gesture over a line moves its file's code and stops there; any other goes on to the list.
@@ -1153,6 +1293,8 @@ export const changes = (cx) => {
               .left(0)
               .right(0)
               .bg(k.bg1)
+              // A right click on a pinned head is the head's: the row under it never takes it.
+              .on_mouse_down("right", (_event, cx) => cx.stop_propagation())
               .children(heads)
               .when(heads.length > 0, (el) =>
                 el.border_b(2).border_color(k.line),

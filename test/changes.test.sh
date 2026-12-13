@@ -200,5 +200,20 @@ changes own "$kept"
 expect "and one made open before is closed" yes "$(closed "$kept")"
 expect "own without a folder fails" 1 "$(status_of changes own)"
 
+# A hunk the panel hands forge-git.sh holds code; one an app that stopped mid-discard left behind goes a day later.
+printf '@@ -1 +1 @@\n-a\n+b\n' > "$kept/hunk-left"
+printf '@@ -1 +1 @@\n-a\n+b\n' > "$kept/hunk-fresh"
+printf '[]\n' > "$kept/comments.json"
+touch -t 202001010000 "$kept/hunk-left" "$kept/comments.json"
+changes own "$kept"
+expect "a hunk file a day old is taken away" no "$([ -e "$kept/hunk-left" ] && echo yes || echo no)"
+expect "a newer one stays, a discard may be using it" yes "$([ -e "$kept/hunk-fresh" ] && echo yes || echo no)"
+expect "and nothing else of the folder goes, however old" yes "$([ -e "$kept/comments.json" ] && echo yes || echo no)"
+mkdir -p "$sandbox/no-find"
+printf '#!/usr/bin/env bash\nexit 1\n' > "$sandbox/no-find/find"
+chmod +x "$sandbox/no-find/find"
+expect "a hunk file it cannot take away does not keep the comments from being saved" 0 \
+  "$(PATH="$sandbox/no-find:$PATH" status_of changes own "$kept")"
+
 [ "$failures" -eq 0 ] || { printf '%s failed\n' "$failures"; exit 1; }
 printf 'all passed\n'

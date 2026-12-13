@@ -13,7 +13,8 @@
 #                    out, a line saying so. A file git cannot read (no permission, a pipe, a folder with a repository
 #                    of its own, a folder that cannot be entered) is left out with a line "\ forgerdr: not shown: <path>", and hides no other.
 #   own <folder>     makes the folder the panel keeps its comments in, the user's alone (700) even when it was there
-#                    before: they hold lines of code.
+#                    before: they hold lines of code. It takes away the hunk files there (hunk-*) a day old: the panel
+#                    hands a hunk to forge-git.sh discard-hunk in one and removes it after, unless the app stopped first.
 # shellcheck source-path=SCRIPTDIR/..
 set -euo pipefail
 
@@ -156,6 +157,7 @@ own() {
   [ -n "${1:-}" ] || forge_die "usage: forge-changes.sh own <folder>"
   mkdir -p "$1"
   chmod 700 "$1"
+  find "$1" -maxdepth 1 -type f -name 'hunk-*' -mmin +1440 -delete || true
 }
 
 command="${1:-}"
