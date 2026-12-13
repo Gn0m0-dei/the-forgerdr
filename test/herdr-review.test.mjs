@@ -3,7 +3,7 @@
 // Run: node --test test/herdr-review.test.mjs
 import { deepStrictEqual, strictEqual } from "node:assert";
 import { test } from "node:test";
-import { saveUnlessShift } from "../herdr/mods/forgerdr/input.js";
+import { primaryHeld, saveUnlessShift } from "../herdr/mods/forgerdr/input.js";
 import {
   ASK,
   closableReviewTab,
@@ -684,9 +684,10 @@ test("a file's code scrolls with the gesture, never before its start nor past it
   strictEqual(shownShift(320, 10, 400), 0);
 });
 
-test("the code's room is the line's width less its numbers, its sign and the + where comments are written", () => {
+test("the code's room is the line's width less its numbers, its sign, the + where comments are written and the discard button", () => {
   strictEqual(codeRoom(500, false), 394);
   strictEqual(codeRoom(500, true), 376);
+  strictEqual(codeRoom(500, true, true), 358);
 });
 
 test("a line draws only what shows from where it is scrolled, so a minified file's line costs no more than a short one", () => {
@@ -811,4 +812,20 @@ test("Shift+Enter leaves the line break the field wrote and saves nothing", () =
   strictEqual(state.value(), "foo\n");
   deepStrictEqual(state.selected_range(), { end: 4, start: 4 });
   deepStrictEqual(saved, []);
+});
+
+test("the primary key is ⌘ on macOS and Ctrl on Linux and Windows, where the platform key is the Windows one", () => {
+  const command = { control: false, platform: true };
+  const control = { control: true, platform: false };
+  deepStrictEqual(
+    ["macos", "linux", "windows"].map((platform) => [
+      primaryHeld(command, platform),
+      primaryHeld(control, platform),
+    ]),
+    [
+      [true, false],
+      [false, true],
+      [false, true],
+    ],
+  );
 });

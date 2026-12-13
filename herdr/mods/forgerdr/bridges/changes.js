@@ -3,8 +3,8 @@
 // module writes, so they outlive the panel, the space shown and the app until they are sent; and both published to
 // every copy through shared state. The session bar's copy follows the forge (it always shows), so the Changes button
 // tells of changes with the panel shut; the panel's copy reads what it publishes, the IDE panel the checkouts too, why
-// the last read failed, and asks for another read. And a file's changes or a hunk thrown away, through
-// bin/forge-git.sh, once the dialog that asks it says yes.
+// the last read failed, and asks for another read. And a file's changes, a hunk or the lines chosen thrown away,
+// through bin/forge-git.sh, once the dialog that asks it says yes.
 // biome-ignore lint/style/useNodejsImportProtocol: the herdr runtime names its module "crypto", not "node:crypto"
 import { randomUUID } from "crypto";
 import {
@@ -18,13 +18,15 @@ import {
   writeTextFile,
 } from "herdr";
 import {
+  byDiscard,
   checkoutsOf,
   gitOnly,
   hunkFile,
+  linesFile,
   parseComments,
   serializeComments,
 } from "../changes.js";
-import { discardFailure, GIT_OP } from "../git-panel.js";
+import { DISCARD_OP, discardFailure } from "../git-panel.js";
 import { ROOT } from "../name.js";
 import { runDiscard } from "./git-panel.js";
 import { logError } from "./log.js";
@@ -34,9 +36,10 @@ import { rewriteTextFile } from "./rewrite.js";
 /** @typedef {import("gpui-kit").Task} Task */
 /** @typedef {import("../changes.js").ChangeComment} ChangeComment */
 /** @typedef {import("../changes.js").Discard} Discard */
+/** @template R @typedef {import("../changes.js").ByDiscard<R>} ByDiscard */
 /** @typedef {import("../changes.js").TreeRepo} TreeRepo */
 /** @typedef {import("../git-panel.js").FailureText} FailureText */
-/** @typedef {import("../round.js").Hunk} Hunk */
+/** @typedef {import("../git-panel.js").GitOp} GitOp */
 /** @typedef {import("./git-panel.js").RunAnswer} RunAnswer */
 
 const SCRIPT = `${ROOT}/bin/forge-changes.sh`;
@@ -232,26 +235,41 @@ const removeFile = async (path) => {
 };
 
 /**
- * Throws away a hunk of a file: forge-git.sh takes the hunk in a file, which goes in the panel's folder, the user's
- * alone since it holds code, and goes after.
+ * Throws away a hunk of a file, or the lines chosen in it: forge-git.sh takes them in a file, which goes in the panel's
+ * folder, the user's alone since it holds code, and goes after.
  * @param {string} top the file's checkout
+ * @param {GitOp} op GIT_OP.discardHunk or GIT_OP.discardLines
  * @param {string} path the file's, in it
- * @param {Hunk} hunk
+ * @param {string} text what the file holds (changes.js hunkFile or linesFile)
  * @returns {Promise<RunAnswer>}
  */
-const discardHunk = async (top, path, hunk) => {
+const discardHeld = async (top, op, path, text) => {
   const held = `${folder()}/${HUNK_PREFIX}${randomUUID()}`;
   try {
     const owned = await exec("bash", [SCRIPT, "own", folder()]);
     if (owned.code !== 0)
       return { ok: false, said: `forge-changes.sh own: ${failure(owned)}` };
-    await writeTextFile(held, hunkFile(hunk), null);
-    return await runDiscard(top, [GIT_OP.discardHunk, path, held]);
+    await writeTextFile(held, text, null);
+    return await runDiscard(top, [op, path, held]);
   } catch (error) {
     return { ok: false, said: String(error) };
   } finally {
     await removeFile(held);
   }
+};
+
+/** How each kind of discard is run through forge-git.sh. @type {ByDiscard<Promise<RunAnswer>>} */
+const DISCARDING = {
+  file: ({ file, top }) => runDiscard(top, [DISCARD_OP.file, file.path]),
+  hunk: ({ file, hunk, top }) =>
+    discardHeld(top, DISCARD_OP.hunk, file.path, hunkFile(hunk)),
+  lines: (discard) =>
+    discardHeld(
+      discard.top,
+      DISCARD_OP.lines,
+      discard.file.path,
+      linesFile(discard),
+    ),
 };
 
 /**
@@ -260,16 +278,13 @@ const discardHunk = async (top, path, hunk) => {
  */
 
 /**
- * Throws away a file's changes or one hunk of them, forge-git.sh keeping a copy first. Never throws.
+ * Throws away a file's changes, one hunk of them or the lines chosen in it, forge-git.sh keeping a copy first. Never
+ * throws.
  * @param {Discard} discard
  * @returns {Promise<Discarded>}
  */
 export const discardChange = async (discard) => {
-  const { file, hunk, top } = discard;
-  const answer =
-    hunk === null
-      ? await runDiscard(top, [GIT_OP.discard, file.path])
-      : await discardHunk(top, file.path, hunk);
+  const answer = await byDiscard(DISCARDING, discard);
   return answer.ok
     ? { kept: answer.said }
     : { failure: discardFailure(discard, answer.said) };

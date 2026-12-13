@@ -35,7 +35,11 @@ import {
   newlyCracked,
   placeNamesOf,
 } from "../herdr/mods/forgerdr/forges.js";
-import { keyCaps, keyLabel } from "../herdr/mods/forgerdr/format.js";
+import {
+  keyCaps,
+  keyLabel,
+  primaryKeys,
+} from "../herdr/mods/forgerdr/format.js";
 import {
   brotherOf,
   GNOME_PART,
@@ -4673,4 +4677,11 @@ test("a write another copy beats is tried again and lands; one beaten every time
   deepStrictEqual(Object.keys(given), ["refused"]);
   strictEqual(String(given.refused), "Error: stale");
   strictEqual(busy.text, "another copy\nanother copy\n");
+});
+
+test("a key with the primary one reads ⌘ before it on macOS and Ctrl+ on Linux and Windows", () => {
+  deepStrictEqual(
+    ["macos", "linux", "windows"].map((platform) => primaryKeys(platform, "↵")),
+    ["⌘↵", "Ctrl+↵", "Ctrl+↵"],
+  );
 });

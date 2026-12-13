@@ -287,10 +287,10 @@ export const runOrder = async (order) => {
 
 /**
  * Runs a discard of the Changes panel through forge-git.sh run at once, outside the panel's orders: the Changes panel
- * holds what goes, a hunk too long for the orders' shared list. Where forge-git.sh kept a copy of what went, or why
- * nothing went; never throws.
+ * holds what goes, a hunk or lines too long for the orders' shared list. Where forge-git.sh kept a copy of what went,
+ * or why nothing went; never throws.
  * @param {string} top the file's checkout
- * @param {string[]} args the operation (GIT_OP.discard or GIT_OP.discardHunk) and its arguments
+ * @param {string[]} args the operation (git-panel.js DISCARD_OP) and its arguments
  * @returns {Promise<RunAnswer>}
  */
 export const runDiscard = async (top, args) => {

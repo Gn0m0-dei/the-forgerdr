@@ -24,19 +24,29 @@ import { join } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 import {
+  carryChoice,
   changesPrompt,
   checkoutsOf,
   checkoutsToRead,
+  choosable,
+  chooseLine,
   commentsIn,
   discardAsk,
   discardDone,
   discardOf,
   discardRefusal,
+  dropWords,
   gitOnly,
   heldUnsaved,
   holdsWords,
   hunkFile,
+  isChosen,
+  LINE_PICK,
   layoutRows,
+  lineDiscard,
+  lineKey,
+  linePick,
+  linesFile,
   listedSpots,
   matchSessions,
   openAtFirst,
@@ -76,6 +86,7 @@ import {
   windowsToColour,
 } from "../herdr/mods/forgerdr/highlight.js";
 import {
+  CODE,
   capPieces,
   DIFF_LIMIT,
   diffLines,
@@ -1212,7 +1223,7 @@ test("a hunk the list's cap cuts short offers no discard, on its head or its lin
   ok(ofCut.length > 1);
   ok(ofCut.every((row) => discardOf(row) === null));
   const file = rows.findLast((row) => row.kind === "file");
-  strictEqual(discardOf(file)?.hunk, null);
+  strictEqual(discardOf(file)?.kind, "file");
   ok(file?.kind === "file" && file.file.hunks.includes(cut));
   // The hunks shown whole still offer themselves.
   const whole = rows.find((row) => row.kind === "line");
@@ -1345,9 +1356,9 @@ const discards = (rows) =>
   rows.map((row) => {
     const discard = discardOf(row);
     if (discard === null) return "-";
-    return discard.hunk === null
+    return discard.kind === "file"
       ? `file ${discard.file.path}`
-      : `hunk ${discard.file.path} ${discard.hunk.header}`;
+      : `hunk ${discard.file.path} ${discard.kind === "hunk" ? discard.hunk.header : ""}`;
   });
 
 test("a right click discards a file's changes on its head, a hunk on its head or any of its lines, and nothing elsewhere", () => {
@@ -1631,7 +1642,7 @@ test("a hunk's file is what bin/forge-git.sh takes back: built from bin/forge-ch
 /** @param {object} [more] */
 const fileDiscard = (more = {}) => ({
   file: DIFF.files[0],
-  hunk: null,
+  kind: "file",
   top: API,
   ...more,
 });
@@ -1654,10 +1665,13 @@ test("the question before a discard names what goes and says a copy is kept firs
       title: "Discard a file's changes",
     },
   });
-  const hunk = discardAsk(fileDiscard({ hunk: DIFF.files[0].hunks[0] }), {
-    agent: null,
-    unsaved: false,
-  });
+  const hunk = discardAsk(
+    fileDiscard({ hunk: DIFF.files[0].hunks[0], kind: "hunk" }),
+    {
+      agent: null,
+      unsaved: false,
+    },
+  );
   deepStrictEqual("words" in hunk ? hunk.words.lines.slice(0, 2) : null, [
     { file: true, text: "src/total.js @@ -1,3 +1,3 @@" },
     { file: false, text: "This hunk goes; the file's other changes stay." },
@@ -1665,11 +1679,11 @@ test("the question before a discard names what goes and says a copy is kept firs
   strictEqual("words" in hunk ? hunk.words.title : "", "Discard a hunk");
   const added = { file: DIFF.files[1], top: API };
   const whole = discardAsk(
-    { ...added, hunk: null },
+    { ...added, kind: "file" },
     { agent: null, unsaved: false },
   );
   const its = discardAsk(
-    { ...added, hunk: DIFF.files[1].hunks[0] },
+    { ...added, hunk: DIFF.files[1].hunks[0], kind: "hunk" },
     { agent: null, unsaved: false },
   );
   const gone = parseDiff(
@@ -1684,11 +1698,11 @@ test("the question before a discard names what goes and says a copy is kept firs
     ].join("\n"),
   ).files[0];
   const deleted = discardAsk(
-    { file: gone, hunk: null, top: API },
+    { file: gone, kind: "file", top: API },
     { agent: null, unsaved: false },
   );
   const itsLines = discardAsk(
-    { file: gone, hunk: gone.hunks[0], top: API },
+    { file: gone, hunk: gone.hunks[0], kind: "hunk", top: API },
     { agent: null, unsaved: false },
   );
   deepStrictEqual(
@@ -1828,7 +1842,10 @@ test("a discard done says what went and where its copy is", () => {
     `Discarded src/total.js: a copy is in ${kept}`,
   );
   strictEqual(
-    discardDone(fileDiscard({ hunk: DIFF.files[0].hunks[0] }), kept),
+    discardDone(
+      fileDiscard({ hunk: DIFF.files[0].hunks[0], kind: "hunk" }),
+      kept,
+    ),
     `Discarded a hunk of src/total.js: a copy is in ${kept}`,
   );
 });
@@ -2593,4 +2610,647 @@ test("a tokenizer that cannot load is reported, and that list's lines stay plain
   colours.tick(cx, spots);
   await settled();
   strictEqual(spawned(), 1);
+});
+
+const RATES = parseDiff(
+  [
+    "diff --git a/src/rates.ts b/src/rates.ts",
+    "--- a/src/rates.ts",
+    "+++ b/src/rates.ts",
+    "@@ -1,4 +1,4 @@",
+    " const base = 1;",
+    "-const rate = 2;",
+    "+const rate = 3;",
+    " const fee = 4;",
+    " const tax = 5;",
+    "@@ -10,3 +10,4 @@ export const total = () => {",
+    " return base;",
+    "+// rounded",
+    "-  return rate;",
+    "+  return Math.round(rate);",
+    " }",
+  ].join("\n"),
+);
+
+/** The line rows of src/rates.ts as the panel lists them. */
+const rateRows = () =>
+  panelRows(
+    view({ loaded: new Map([[API, { diff: RATES, error: "" }]]) }),
+  ).filter(
+    /** @returns {row is Extract<ReturnType<typeof panelRows>[number], { kind: "line" }>} */
+    (row) => row.kind === "line",
+  );
+
+/** @param {import("../herdr/mods/forgerdr/changes.js").LineChoice | null} choice */
+const chosenTexts = (choice) =>
+  rateRows()
+    .filter((row) => choice?.keys.has(lineKey(row.hunk, row.at)))
+    .map((row) => row.line.text);
+
+test("a line is named across reads by its hunk, its place in it and its text", () => {
+  const [hunk] = RATES.files[0]?.hunks ?? [];
+  if (hunk === undefined) throw new Error("no hunk");
+  strictEqual(lineKey(hunk, 1), "@@ -1,4 +1,4 @@\n1\n-const rate = 2;");
+  const again = parseDiff(
+    "diff --git a/src/rates.ts b/src/rates.ts\n--- a/src/rates.ts\n+++ b/src/rates.ts\n@@ -1,4 +1,4 @@\n const base = 1;\n-const rate = 2;\n+const rate = 3;\n const fee = 4;\n const tax = 5;",
+  );
+  const [same] = again.files[0]?.hunks ?? [];
+  if (same === undefined) throw new Error("no hunk");
+  strictEqual(lineKey(same, 1), lineKey(hunk, 1));
+});
+
+test("a click on a line's numbers chooses it alone, Shift draws a range across hunks from it, the primary key takes lines in and out", () => {
+  const rows = rateRows();
+  const at = (/** @type {string} */ text) => {
+    const row = rows.find((one) => one.line.text === text);
+    if (row === undefined) throw new Error(text);
+    return row;
+  };
+  const one = chooseLine(null, at("const rate = 2;"), LINE_PICK.only, rows);
+  deepStrictEqual(chosenTexts(one), ["const rate = 2;"]);
+  const range = chooseLine(one, at("// rounded"), LINE_PICK.range, rows);
+  deepStrictEqual(chosenTexts(range), [
+    "const rate = 2;",
+    "const rate = 3;",
+    "// rounded",
+  ]);
+  strictEqual(range.anchor, one.anchor);
+  const back = chooseLine(range, at("const rate = 3;"), LINE_PICK.range, rows);
+  deepStrictEqual(chosenTexts(back), ["const rate = 2;", "const rate = 3;"]);
+  const out = chooseLine(range, at("const rate = 3;"), LINE_PICK.toggle, rows);
+  deepStrictEqual(chosenTexts(out), ["const rate = 2;", "// rounded"]);
+  const added = chooseLine(
+    out,
+    at("  return Math.round(rate);"),
+    LINE_PICK.toggle,
+    rows,
+  );
+  deepStrictEqual(chosenTexts(added), [
+    "const rate = 2;",
+    "// rounded",
+    "  return Math.round(rate);",
+  ]);
+  const context = chooseLine(added, at("const fee = 4;"), LINE_PICK.only, rows);
+  deepStrictEqual(
+    [chosenTexts(context), context.anchor],
+    [[], lineKey(at("const fee = 4;").hunk, at("const fee = 4;").at)],
+  );
+  const first = chooseLine(null, at("// rounded"), LINE_PICK.range, rows);
+  deepStrictEqual(chosenTexts(first), ["// rounded"]);
+});
+
+test("a plain click on a line's code lets the lines chosen go and starts a range there", () => {
+  const rows = rateRows();
+  const at = (/** @type {string} */ text) => {
+    const row = rows.find((one) => one.line.text === text);
+    if (row === undefined) throw new Error(text);
+    return row;
+  };
+  const chosen = chooseLine(null, at("// rounded"), LINE_PICK.only, rows);
+  const started = chooseLine(
+    chosen,
+    at("const rate = 2;"),
+    LINE_PICK.start,
+    rows,
+  );
+  deepStrictEqual(chosenTexts(started), []);
+  deepStrictEqual(
+    chosenTexts(
+      chooseLine(started, at("const rate = 3;"), LINE_PICK.range, rows),
+    ),
+    ["const rate = 2;", "const rate = 3;"],
+  );
+});
+
+test("a click on a line of another file starts the lines chosen over there", () => {
+  const rows = panelRows(view());
+  const lines = rows.filter(
+    /** @returns {row is Extract<ReturnType<typeof panelRows>[number], { kind: "line" }>} */
+    (row) => row.kind === "line",
+  );
+  const total = lines.find((row) => row.line.kind === "del");
+  const refund = lines.find((row) => row.path === "src/refund.js");
+  if (total === undefined || refund === undefined) throw new Error("rows");
+  const choice = chooseLine(null, total, LINE_PICK.only, lines);
+  const there = chooseLine(choice, refund, LINE_PICK.toggle, lines);
+  deepStrictEqual([there.path, there.keys.size], ["src/refund.js", 1]);
+});
+
+test("the lines chosen stay through a read that leaves their file as it was, and go once it shows anything else", () => {
+  const rows = rateRows();
+  const choice = chooseLine(
+    chooseLine(null, rows[1] ?? rows[0], LINE_PICK.only, rows),
+    rows[8] ?? rows[0],
+    LINE_PICK.toggle,
+    rows,
+  );
+  deepStrictEqual(chosenTexts(carryChoice(choice, rateRows())), [
+    "const rate = 2;",
+    "  return Math.round(rate);",
+  ]);
+  const moved = parseDiff(
+    "diff --git a/src/rates.ts b/src/rates.ts\n--- a/src/rates.ts\n+++ b/src/rates.ts\n@@ -1,4 +1,4 @@\n const base = 1;\n-const rate = 2;\n+const rate = 3;\n const fee = 4;\n const tax = 5;",
+  );
+  const kept = carryChoice(
+    choice,
+    panelRows(
+      view({ loaded: new Map([[API, { diff: moved, error: "" }]]) }),
+    ).filter(
+      /** @returns {row is Extract<ReturnType<typeof panelRows>[number], { kind: "line" }>} */
+      (row) => row.kind === "line",
+    ),
+  );
+  strictEqual(kept, null);
+  strictEqual(carryChoice(choice, []), null);
+  strictEqual(carryChoice(null, rateRows()), null);
+});
+
+test("a line's discard takes the lines chosen when it is one of them, else itself, and a context line offers none", () => {
+  const rows = rateRows();
+  const [rate, , , , , , , rounded] = [
+    rows[1],
+    rows[2],
+    rows[3],
+    rows[4],
+    rows[5],
+    rows[6],
+    rows[7],
+    rows[8],
+  ];
+  if (rate === undefined || rounded === undefined) throw new Error("rows");
+  const choice = chooseLine(
+    chooseLine(null, rate, LINE_PICK.only, rows),
+    rows[6] ?? rate,
+    LINE_PICK.toggle,
+    rows,
+  );
+  deepStrictEqual(
+    lineDiscard(rate, choice, rows)?.lines?.map(
+      ({ hunk, at }) => hunk.lines[at]?.text,
+    ),
+    ["const rate = 2;", "// rounded"],
+  );
+  deepStrictEqual(
+    lineDiscard(rounded, choice, rows)?.lines?.map(
+      ({ hunk, at }) => hunk.lines[at]?.text,
+    ),
+    ["  return Math.round(rate);"],
+  );
+  strictEqual(lineDiscard(rows[0] ?? rate, choice, rows), null);
+  strictEqual(lineDiscard(rate, choice, rows)?.kind, "lines");
+});
+
+test("the lines file holds each hunk a line chosen is in, every line marked * when chosen and a space when not", () => {
+  const rows = rateRows();
+  const discard = lineDiscard(
+    rows[1] ?? rows[0],
+    chooseLine(
+      chooseLine(null, rows[1] ?? rows[0], LINE_PICK.only, rows),
+      rows[8] ?? rows[0],
+      LINE_PICK.toggle,
+      rows,
+    ),
+    rows,
+  );
+  if (discard === null) throw new Error("no discard");
+  strictEqual(
+    linesFile(discard),
+    [
+      "@@ -1,4 +1,4 @@",
+      "  const base = 1;",
+      "*-const rate = 2;",
+      " +const rate = 3;",
+      "  const fee = 4;",
+      "  const tax = 5;",
+      "@@ -10,3 +10,4 @@ export const total = () => {",
+      "  return base;",
+      " +// rounded",
+      " -  return rate;",
+      "*+  return Math.round(rate);",
+      "  }",
+      "",
+    ].join("\n"),
+  );
+});
+
+test("the question before a lines discard counts them, names them by side and number, and says what goes", () => {
+  const rows = rateRows();
+  const choice = chooseLine(
+    chooseLine(null, rows[1] ?? rows[0], LINE_PICK.only, rows),
+    rows[2] ?? rows[0],
+    LINE_PICK.range,
+    rows,
+  );
+  const discard = lineDiscard(rows[1] ?? rows[0], choice, rows);
+  if (discard === null) throw new Error("no discard");
+  const asked = discardAsk(discard, { agent: null, unsaved: false });
+  if (!("words" in asked)) throw new Error("refused");
+  deepStrictEqual(
+    [asked.words.title, asked.words.lines[0], asked.words.lines[1]?.text],
+    [
+      "Discard 2 lines",
+      { file: true, text: "src/rates.ts: old line 2, new line 2" },
+      "The added line goes and the removed line comes back; the file's other changes stay.",
+    ],
+  );
+  strictEqual(
+    discardDone(discard, "/kept/here"),
+    "Discarded 2 lines of src/rates.ts: a copy is in /kept/here",
+  );
+  const single = lineDiscard(rows[7] ?? rows[0], null, rows);
+  if (single === null) throw new Error("no discard");
+  const one = discardAsk(single, { agent: null, unsaved: false });
+  strictEqual("words" in one && one.words.title, "Discard a line");
+  const fresh = panelRows(view()).find(
+    (row) => row.kind === "line" && row.path === "src/refund.js",
+  );
+  if (fresh?.kind !== "line") throw new Error("no new file line");
+  const whole = lineDiscard(fresh, null, [fresh]);
+  if (whole === null) throw new Error("no discard");
+  const all = discardAsk(whole, { agent: null, unsaved: false });
+  strictEqual(
+    "words" in all && all.words.lines[1]?.text,
+    "It is all of this new file: the file is deleted.",
+  );
+});
+
+test("a press on a line's numbers chooses it, one right after its + discards, and the rest takes a comment", () => {
+  const rows = rateRows();
+  const changed = rows[1] ?? rows[0];
+  const context = rows[0] ?? changed;
+  strictEqual(rowPart(changed, 400, 5, 40), ROW_PART.numbers);
+  strictEqual(rowPart(context, 400, 5, 40), ROW_PART.numbers);
+  strictEqual(rowPart(changed, 400, 5, CODE.plus), ROW_PART.drop);
+  strictEqual(
+    rowPart(changed, 400, 5, CODE.plus + ZONE.drop - 1),
+    ROW_PART.drop,
+  );
+  strictEqual(
+    rowPart(changed, 400, 5, CODE.plus + ZONE.drop),
+    ROW_PART.numbers,
+  );
+  strictEqual(rowPart(changed, 400, 5, 8), ROW_PART.body);
+  // A line that cannot go has no button there, and the right end takes a comment.
+  strictEqual(rowPart(context, 400, 5, CODE.plus), ROW_PART.body);
+  strictEqual(rowPart(changed, 4, 5, 400), ROW_PART.body);
+  strictEqual(
+    linePick(ROW_PART.numbers, { primary: false, shift: false }),
+    LINE_PICK.only,
+  );
+  strictEqual(
+    linePick(ROW_PART.body, { primary: false, shift: true }),
+    LINE_PICK.range,
+  );
+  strictEqual(
+    linePick(ROW_PART.body, { primary: true, shift: false }),
+    LINE_PICK.toggle,
+  );
+  strictEqual(linePick(ROW_PART.body, { primary: false, shift: false }), null);
+});
+
+test("the lines file is what bin/forge-git.sh discard-lines takes: the lines chosen go and the rest stays", () => {
+  const bin = fileURLToPath(new URL("../bin/", import.meta.url));
+  const sandbox = realpathSync(mkdtempSync(join(tmpdir(), "forgerdr-lines-")));
+  try {
+    const env = {
+      ...process.env,
+      GIT_AUTHOR_EMAIL: "a@example.com",
+      GIT_AUTHOR_NAME: "a",
+      GIT_COMMITTER_EMAIL: "a@example.com",
+      GIT_COMMITTER_NAME: "a",
+      XDG_STATE_HOME: join(sandbox, "state"),
+    };
+    /** @param {string[]} args */
+    const git = (...args) => execFileSync("git", args, { cwd: sandbox, env });
+    git("init", "-q");
+    writeFileSync(
+      join(sandbox, "numbers.txt"),
+      `${Array.from({ length: 20 }, (_, index) => index + 1).join("\n")}\n`,
+    );
+    git("add", "-A");
+    git("commit", "-qm", "numbers");
+    writeFileSync(
+      join(sandbox, "numbers.txt"),
+      `${Array.from({ length: 20 }, (_, index) => (index === 1 ? "two" : index === 17 ? "eighteen" : String(index + 1))).join("\n")}\n`,
+    );
+    const shown = parseDiff(
+      execFileSync("bash", [join(bin, "forge-changes.sh"), "diff", sandbox], {
+        env,
+      }).toString(),
+    );
+    const rows = panelRows(
+      view({
+        loaded: new Map([[sandbox, { diff: shown, error: "" }]]),
+        openTops: new Set([sandbox]),
+        tree: [
+          {
+            name: "numbers",
+            repo: sandbox,
+            worktrees: [
+              {
+                branch: "main",
+                files: 1,
+                main: true,
+                submodules: [],
+                top: sandbox,
+              },
+            ],
+          },
+        ],
+      }),
+    ).filter(
+      /** @returns {row is Extract<ReturnType<typeof panelRows>[number], { kind: "line" }>} */
+      (row) => row.kind === "line",
+    );
+    const two = rows.find((row) => row.line.text === "two");
+    const eighteen = rows.find((row) => row.line.text === "18");
+    if (two === undefined || eighteen === undefined) throw new Error("rows");
+    const choice = chooseLine(
+      chooseLine(null, two, LINE_PICK.only, rows),
+      eighteen,
+      LINE_PICK.toggle,
+      rows,
+    );
+    const discard = lineDiscard(two, choice, rows);
+    if (discard === null) throw new Error("no discard");
+    const file = join(sandbox, "lines");
+    writeFileSync(file, linesFile(discard));
+    execFileSync(
+      "bash",
+      [
+        join(bin, "forge-git.sh"),
+        "run",
+        sandbox,
+        "discard-lines",
+        "numbers.txt",
+        file,
+      ],
+      { env },
+    );
+    const now = readFileSync(join(sandbox, "numbers.txt"), "utf8").split("\n");
+    deepStrictEqual(
+      [now[1], now[15], now[16], now[17]],
+      ["3", "17", "18", "eighteen"],
+    );
+  } finally {
+    rmSync(sandbox, { force: true, recursive: true });
+  }
+});
+
+/** @param {ReturnType<typeof panelRows>} rows @returns {Extract<ReturnType<typeof panelRows>[number], { kind: "line" }>[]} */
+const linesIn = (rows) =>
+  rows.filter(
+    /** @returns {row is Extract<ReturnType<typeof panelRows>[number], { kind: "line" }>} */
+    (row) => row.kind === "line",
+  );
+
+test("no line of a submodule's entry, a deleted file or the hunk a diff's cap cut short can be chosen, nor shows a discard; a renamed file's can", () => {
+  const diff = parseDiff(
+    [
+      "diff --git a/vendor/kit b/vendor/kit",
+      "index 1111111..2222222 160000",
+      "--- a/vendor/kit",
+      "+++ b/vendor/kit",
+      "@@ -1 +1 @@",
+      "-Subproject commit 1111111",
+      "+Subproject commit 2222222",
+      "diff --git a/src/old.js b/src/old.js",
+      "deleted file mode 100644",
+      "--- a/src/old.js",
+      "+++ /dev/null",
+      "@@ -1 +0,0 @@",
+      "-const old = 1;",
+      "diff --git a/src/fee.js b/src/charge.js",
+      "similarity index 90%",
+      "rename from src/fee.js",
+      "rename to src/charge.js",
+      "--- a/src/fee.js",
+      "+++ b/src/charge.js",
+      "@@ -1,2 +1,2 @@",
+      "-const fee = 1;",
+      "+const fee = 2;",
+      " export default fee;",
+      "diff --git a/src/long.js b/src/long.js",
+      "--- a/src/long.js",
+      "+++ b/src/long.js",
+      "@@ -1,2 +1,2 @@",
+      "-const first = 1;",
+      "+const first = 2;",
+      " const second = 2;",
+      "@@ -40,3 +40,3 @@",
+      " const forty = 40;",
+      "-const fortyOne = 41;",
+      "\\ forgerdr: cut at 20000 lines",
+    ].join("\n"),
+  );
+  const rows = linesIn(
+    panelRows(view({ loaded: new Map([[API, { diff, error: "" }]]) })),
+  );
+  deepStrictEqual(
+    rows.map((row) => [
+      row.path,
+      row.line.text,
+      choosable(row),
+      rowPart(row, 400, 5, CODE.plus),
+    ]),
+    [
+      ["vendor/kit", "Subproject commit 1111111", false, ROW_PART.body],
+      ["vendor/kit", "Subproject commit 2222222", false, ROW_PART.body],
+      ["src/old.js", "const old = 1;", false, ROW_PART.body],
+      ["src/charge.js", "const fee = 1;", true, ROW_PART.drop],
+      ["src/charge.js", "const fee = 2;", true, ROW_PART.drop],
+      ["src/charge.js", "export default fee;", false, ROW_PART.body],
+      ["src/long.js", "const first = 1;", true, ROW_PART.drop],
+      ["src/long.js", "const first = 2;", true, ROW_PART.drop],
+      ["src/long.js", "const second = 2;", false, ROW_PART.body],
+      ["src/long.js", "const forty = 40;", false, ROW_PART.body],
+      ["src/long.js", "const fortyOne = 41;", false, ROW_PART.body],
+    ],
+  );
+  const old = rows[2];
+  if (old === undefined) throw new Error("no deleted line");
+  const kept = chooseLine(null, old, LINE_PICK.only, rows);
+  deepStrictEqual([kept.keys.size, lineDiscard(old, kept, rows)], [0, null]);
+  const renamed = rows[3];
+  if (renamed === undefined) throw new Error("no renamed line");
+  const discard = lineDiscard(renamed, null, rows);
+  const asked =
+    discard === null
+      ? null
+      : discardAsk(discard, { agent: null, unsaved: false });
+  deepStrictEqual(
+    asked !== null && "words" in asked ? asked.words.lines.slice(0, 2) : null,
+    [
+      { file: true, text: "src/charge.js: old line 1" },
+      {
+        file: false,
+        text: "The removed line comes back; the file's other changes stay.",
+      },
+    ],
+  );
+});
+
+test("the question names runs of lines and counts what goes, for each side and a new file", () => {
+  const diff = parseDiff(
+    [
+      "diff --git a/src/rates.ts b/src/rates.ts",
+      "--- a/src/rates.ts",
+      "+++ b/src/rates.ts",
+      "@@ -10,6 +10,5 @@",
+      " const base = 1;",
+      "-const one = 1;",
+      "-const two = 2;",
+      "-const three = 3;",
+      "+const all = [1, 2, 3];",
+      "+const sum = 6;",
+      " const tail = 0;",
+      "-const gone = 5;",
+      "+const kept = 5;",
+      "diff --git a/src/fresh.ts b/src/fresh.ts",
+      "new file mode 100644",
+      "--- /dev/null",
+      "+++ b/src/fresh.ts",
+      "@@ -0,0 +1,3 @@",
+      "+export const a = 1;",
+      "+export const b = 2;",
+      "+export const c = 3;",
+    ].join("\n"),
+  );
+  const rows = linesIn(
+    panelRows(view({ loaded: new Map([[API, { diff, error: "" }]]) })),
+  );
+  const at = (/** @type {string} */ text) => {
+    const row = rows.find((one) => one.line.text === text);
+    if (row === undefined) throw new Error(text);
+    return row;
+  };
+  /** @param {string} from @param {string} to */
+  const asked = (from, to) => {
+    const choice = chooseLine(
+      chooseLine(null, at(from), LINE_PICK.only, rows),
+      at(to),
+      LINE_PICK.range,
+      rows,
+    );
+    const discard = lineDiscard(at(from), choice, rows);
+    const ask =
+      discard === null
+        ? null
+        : discardAsk(discard, { agent: null, unsaved: false });
+    return ask !== null && "words" in ask
+      ? [ask.words.title, ask.words.lines[0]?.text, ask.words.lines[1]?.text]
+      : [];
+  };
+  deepStrictEqual(asked("const one = 1;", "const kept = 5;"), [
+    "Discard 7 lines",
+    "src/rates.ts: old lines 11–13, 15, new lines 11–12, 14",
+    "The added lines go and the removed lines come back; the file's other changes stay.",
+  ]);
+  deepStrictEqual(asked("const one = 1;", "const three = 3;"), [
+    "Discard 3 lines",
+    "src/rates.ts: old lines 11–13",
+    "The removed lines come back; the file's other changes stay.",
+  ]);
+  deepStrictEqual(asked("const all = [1, 2, 3];", "const sum = 6;"), [
+    "Discard 2 lines",
+    "src/rates.ts: new lines 11–12",
+    "The added lines go; the file's other changes stay.",
+  ]);
+  deepStrictEqual(asked("export const a = 1;", "export const b = 2;"), [
+    "Discard 2 lines",
+    "src/fresh.ts: new lines 1–2",
+    "The added lines go; the rest of this new file stays.",
+  ]);
+  deepStrictEqual(
+    asked("export const a = 1;", "export const c = 3;")[2],
+    "They are all of this new file: the file is deleted.",
+  );
+});
+
+test("a line's discard button says how many lines it takes", () => {
+  const rows = rateRows();
+  const rate = rows[1] ?? rows[0];
+  const rounded = rows[6] ?? rows[0];
+  const choice = chooseLine(
+    chooseLine(null, rate, LINE_PICK.only, rows),
+    rounded,
+    LINE_PICK.toggle,
+    rows,
+  );
+  deepStrictEqual(
+    [
+      dropWords(rate, choice),
+      dropWords(rows[8] ?? rate, choice),
+      dropWords(rate, null),
+    ],
+    ["Discard 2 lines", "Discard line", "Discard line"],
+  );
+  deepStrictEqual(
+    [
+      isChosen(choice, rate),
+      isChosen(choice, rows[8] ?? rate),
+      isChosen(null, rate),
+    ],
+    [true, false, false],
+  );
+});
+
+test("the lines chosen stay while another file changes, and go once a line of theirs changes its text", () => {
+  const rows = rateRows();
+  const choice = chooseLine(null, rows[1] ?? rows[0], LINE_PICK.only, rows);
+  const withOther = parseDiff(
+    [
+      "diff --git a/src/rates.ts b/src/rates.ts",
+      "--- a/src/rates.ts",
+      "+++ b/src/rates.ts",
+      "@@ -1,4 +1,4 @@",
+      " const base = 1;",
+      "-const rate = 2;",
+      "+const rate = 3;",
+      " const fee = 4;",
+      " const tax = 5;",
+      "@@ -10,3 +10,4 @@ export const total = () => {",
+      " return base;",
+      "+// rounded",
+      "-  return rate;",
+      "+  return Math.round(rate);",
+      " }",
+      "diff --git a/src/other.ts b/src/other.ts",
+      "--- a/src/other.ts",
+      "+++ b/src/other.ts",
+      "@@ -1 +1 @@",
+      "-const other = 1;",
+      "+const other = 2;",
+    ].join("\n"),
+  );
+  const otherRows = linesIn(
+    panelRows(
+      view({ loaded: new Map([[API, { diff: withOther, error: "" }]]) }),
+    ),
+  );
+  strictEqual(carryChoice(choice, otherRows), choice);
+  const retyped = parseDiff(
+    [
+      "diff --git a/src/rates.ts b/src/rates.ts",
+      "--- a/src/rates.ts",
+      "+++ b/src/rates.ts",
+      "@@ -1,4 +1,4 @@",
+      " const base = 1;",
+      "-const rate = 2;",
+      "+const rate = 3;",
+      " const fee = 4;",
+      " const tax = 5;",
+      "@@ -10,3 +10,4 @@ export const total = () => {",
+      " return base;",
+      "+// rounded up",
+      "-  return rate;",
+      "+  return Math.round(rate);",
+      " }",
+    ].join("\n"),
+  );
+  const retypedRows = linesIn(
+    panelRows(view({ loaded: new Map([[API, { diff: retyped, error: "" }]]) })),
+  );
+  strictEqual(retypedRows.length, rows.length);
+  strictEqual(carryChoice(choice, retypedRows), null);
 });

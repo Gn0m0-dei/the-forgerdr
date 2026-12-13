@@ -1,7 +1,7 @@
 // The shown layout as the roles read it, and the sidebar's fold as the app's own chrome does it: the rail goes by the
 // sidebar's width, not a flag, so dragging its edge narrows it too, and folding keeps the width it had in the same shared
 // keys the app's mods read.
-import { layout, run, setShared, settings, shared } from "herdr";
+import { layout, run, setShared, settings, shared, window } from "herdr";
 import { PANEL_MAXIMIZED, SIDE_PANEL, wantsMaximized } from "../sessions.js";
 
 /**
@@ -48,6 +48,12 @@ export const enabledPanels = () => {
   const kept = /** @type {string[] | null} */ (shared("workspace.panels"));
   return [...(kept ?? ["files", "changes"]), SIDE_PANEL.git];
 };
+
+/**
+ * The system the app runs on; macOS while herdr-app check runs, which has no window.
+ * @returns {import("../input.js").Platform}
+ */
+export const platformNow = () => window()?.platform ?? "macos";
 
 /**
  * Window px per layout px: the app's zoom, which settings() carries. A press's place and a measured size come in

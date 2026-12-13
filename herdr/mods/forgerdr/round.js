@@ -56,11 +56,13 @@ const CODE_TEXT = 12;
 export const monoAdvance = (size) =>
   (size * MONO_UNITS.advance) / MONO_UNITS.em;
 
-// A diff line across, in layout pixels (kit/review.js diffLine): the room of each of its numbers, of its sign, and of
-// the + that writes a comment on it; then its code, a glyph's advance each. A line draws so many characters from where
-// it is scrolled, more than any view shows (8640 px: an ultrawide screen at a small zoom).
+// A diff line across, in layout pixels (kit/review.js diffLine): the room of the + that writes a comment on it, of its
+// discard button right after it in a list that throws lines away, of each of its numbers and of its sign; then its
+// code, a glyph's advance each. A line draws so many characters from where it is scrolled, more than any view shows
+// (8640 px: an ultrawide screen at a small zoom).
 // forge: computed from the font's advance, not measured; a tab, a wide character or an emoji counts as one glyph.
 export const CODE = Object.freeze({
+  drop: 18,
   glyph: monoAdvance(CODE_TEXT),
   number: 44,
   plus: 18,
@@ -88,12 +90,18 @@ export const longestLine = (file) =>
   );
 
 /**
- * The width a diff line's code shows in: the line's, less its numbers, its sign and the + where comments are written.
+ * The width a diff line's code shows in: the line's, less its numbers, its sign, the + where comments are written and
+ * the column of the discard button.
  * @param {number} width the line's, in layout px
  * @param {boolean} plus it takes comments
+ * @param {boolean} [drops] its list throws lines away
  */
-export const codeRoom = (width, plus) =>
-  width - 2 * CODE.number - CODE.sign - (plus ? CODE.plus : 0);
+export const codeRoom = (width, plus, drops = false) =>
+  width -
+  2 * CODE.number -
+  CODE.sign -
+  (plus ? CODE.plus : 0) -
+  (drops ? CODE.drop : 0);
 
 /**
  * How far a gesture moves code sideways: its horizontal part when that leads (a trackpad's swipe down always brings a
