@@ -68,7 +68,9 @@ import {
   columnRows,
   commitAge,
   conflictsPrompt,
+  detailRows,
   failureText,
+  fileFolded,
   GIT_OP,
   GRAPH,
   graphCheckoutItem,
@@ -83,7 +85,7 @@ import {
   TARGET,
 } from "../git-panel.js";
 import { KEY_BUTTON, keyButton } from "../kit/buttons.js";
-import { sessionChoice, sessionRow } from "../kit/changes.js";
+import { noteLine, sessionChoice, sessionRow } from "../kit/changes.js";
 import { control } from "../kit/control.js";
 import {
   branchRow,
@@ -100,7 +102,6 @@ import { fill, text, wrapped } from "../kit/text.js";
 import { tokens } from "../kit/tokens.js";
 import {
   codeRoom,
-  diffRows,
   longestLine,
   parseDiff,
   sendableTo,
@@ -126,7 +127,7 @@ import { openGitMenu, performGitAction } from "./git-menu.js";
 /** @typedef {import("../git-panel.js").LaneState} LaneState */
 /** @typedef {import("../git-panel.js").RepoOption} RepoOption */
 /** @typedef {import("../git-panel.js").RepoRefs} RepoRefs */
-/** @typedef {import("../round.js").DiffRow} DiffRow */
+/** @typedef {import("../git-panel.js").DetailRow} DetailRow */
 /** @typedef {import("./role.js").Role} Role */
 
 const LIST = Object.freeze({
@@ -185,7 +186,7 @@ const workingIn = (sessions) =>
 
 /**
  * The commit whose diff shows below: its rows once read, or why it could not be.
- * @typedef {{ commit: GraphCommit, rows: DiffRow[], heights: number[], error: string, loading: boolean }} Detail
+ * @typedef {{ commit: GraphCommit, rows: DetailRow[], heights: number[], error: string, loading: boolean }} Detail
  */
 
 /** @returns {Graph} */
@@ -252,13 +253,14 @@ const COLUMN_SHA = Object.freeze({
  */
 const columnSha = (row) => COLUMN_SHA[row.kind](row);
 
-/** Each row of a commit's diff by its kind: a file's header, a hunk's, a line; the panel places no comment there. @type {Record<DiffRow["kind"], number>} */
+/** Each row of a commit's diff by its kind: a file's header, a hunk's, a line, a note; the panel places no comment there. @type {Record<DetailRow["kind"], number>} */
 const DETAIL_HEIGHT = {
   comments: 0,
   compose: 0,
   file: ROW_HEIGHT.file,
   hunk: ROW_HEIGHT.hunk,
   line: ROW_HEIGHT.line,
+  note: ROW_HEIGHT.note,
   outdated: 0,
 };
 
@@ -274,8 +276,8 @@ export const gitPanel = (cx) => {
   let notice = "";
   /** @type {Detail | null} */
   let detail = null;
-  /** @type {Set<string>} the files of the diff folded, by path */
-  let shutFiles = new Set();
+  /** @type {Map<string, boolean>} the files of the diff folded (true) or unfolded by hand, by path */
+  let folds = new Map();
   /** @type {Set<string>} the parts of the column folded */
   let shutParts = new Set();
   // The column's row clicked last, by its key: lit until another is.
@@ -543,7 +545,7 @@ export const gitPanel = (cx) => {
   const select = (shown, commit, cx) => {
     if (detail?.commit.sha === commit.sha) return;
     detail = { commit, error: "", heights: [], loading: true, rows: [] };
-    shutFiles = new Set();
+    folds = new Map();
     detailShifts = new Map();
     cx.spawn(async (task) => {
       try {
@@ -574,12 +576,7 @@ export const gitPanel = (cx) => {
     if (detail === null) return;
     detailFiles = files;
     detailReach = new Map(files.map((file) => [file.path, longestLine(file)]));
-    const rows = diffRows(files, {
-      collapsed: shutFiles,
-      composing: null,
-      outdated: [],
-      placed: new Map(),
-    });
+    const rows = detailRows(files, folds);
     const heights = rows.map((row) => DETAIL_HEIGHT[row.kind]);
     detailTops = topsOf(heights);
     detail = { ...detail, error: "", heights, loading: false, rows };
@@ -1352,7 +1349,7 @@ export const gitPanel = (cx) => {
     const { commit, rows, heights } = detail;
     // The panel places no comment on a commit's diff: those rows never come, and draw as nothing.
     const none = () => div().h(0);
-    /** Each row of a commit's diff drawn by its kind. @type {{ readonly [K in DiffRow["kind"]]: (row: Extract<DiffRow, { kind: K }>) => NativeElement }} */
+    /** Each row of a commit's diff drawn by its kind. @type {{ readonly [K in DetailRow["kind"]]: (row: Extract<DetailRow, { kind: K }>) => NativeElement }} */
     const DRAW = {
       comments: none,
       compose: none,
@@ -1367,7 +1364,7 @@ export const gitPanel = (cx) => {
               adds: file.adds,
               comments: 0,
               dels: file.dels,
-              open: !shutFiles.has(file.path),
+              open: !fileFolded(folds, file),
               path: file.path,
               status: file.status,
               viewed: div(),
@@ -1389,11 +1386,12 @@ export const gitPanel = (cx) => {
               ),
             }),
           ),
+      note: ({ words }) => noteLine(words, false),
       outdated: none,
     };
     /**
-     * @template {DiffRow["kind"]} K
-     * @param {Extract<DiffRow, { kind: K }>} row
+     * @template {DetailRow["kind"]} K
+     * @param {Extract<DetailRow, { kind: K }>} row
      */
     const draw = (row) => DRAW[row.kind](row);
     return v_flex()
@@ -1466,9 +1464,10 @@ export const gitPanel = (cx) => {
                   .on_item_click((key, cx) => {
                     const row = rows.find((one) => one.key === key);
                     if (row?.kind !== "file") return;
-                    shutFiles = new Set(shutFiles);
-                    if (!shutFiles.delete(row.file.path))
-                      shutFiles.add(row.file.path);
+                    folds = new Map([
+                      ...folds,
+                      [row.file.path, !fileFolded(folds, row.file)],
+                    ]);
                     layDetail(detailFiles);
                     cx.notify();
                   }),

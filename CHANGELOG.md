@@ -18,6 +18,7 @@ All notable changes to this project are documented here. The format follows
 ### Fixed
 
 - A checkout unfolded in Changes no longer stays on `reading its changes…` for good: an error while the panel reads its diffs is logged and the next read goes ahead, where before it stopped every read until the app restarted, and a checkout left with no read while the panel shows is read on the panel's next look, within half a second.
+- Changes and a commit's diff in the Git panel show diffs of any size, where a checkout or a commit with a big diff broke them: a file with more than 1,000 diff lines starts folded, with a note under its header that says so, until it is unfolded by hand; and past 9,000 rows a list ends in a note that tells how many rows it left out, and to fold files (or checkouts, in Changes) to see the rest.
 
 ## [0.43.0] - 2026-11-29
 

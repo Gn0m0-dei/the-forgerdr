@@ -19,7 +19,9 @@ import {
   columnRows,
   commitAge,
   conflictsPrompt,
+  detailRows,
   failureText,
+  fileFolded,
   GIT_OP,
   GRAPH,
   graphCheckoutItem,
@@ -40,6 +42,7 @@ import {
   storedSplit,
   TARGET,
 } from "../herdr/mods/forgerdr/git-panel.js";
+import { DIFF_LIMIT, parseDiff } from "../herdr/mods/forgerdr/round.js";
 
 /** @param {string} sha @param {string[]} parents */
 const commit = (sha, parents) => ({
@@ -1456,5 +1459,74 @@ test("a failed operation is told as what could not be done, git's reason without
       { file: false, text: "/r/t has uncommitted work" },
       { file: false, text: "/r/t stays, and so does topic" },
     ],
+  );
+});
+
+/**
+ * An invented diff of new files, src/module-<n>.ts, each one hunk of so many added lines.
+ * @param {number[]} sizes each file's lines
+ */
+const madeUpFiles = (sizes) =>
+  parseDiff(
+    sizes
+      .flatMap((size, index) => [
+        `diff --git a/src/module-${index}.ts b/src/module-${index}.ts`,
+        "new file mode 100644",
+        "--- /dev/null",
+        `+++ b/src/module-${index}.ts`,
+        `@@ -0,0 +1,${size} @@`,
+        ...Array.from(
+          { length: size },
+          (_, line) => `+export const value${line} = ${line};`,
+        ),
+      ])
+      .join("\n"),
+  ).files;
+
+/** @param {ReturnType<typeof detailRows>} rows */
+const detailKinds = (rows) => rows.map((row) => row.kind).join(" ");
+
+test("a commit with a huge diff draws no more rows than the list takes, the last telling how many it left out", () => {
+  // 93 files of 176 lines and one of 213: 16,581 lines in 94 files, none long enough to start folded.
+  const files = madeUpFiles([...Array.from({ length: 93 }, () => 176), 213]);
+  strictEqual(
+    files.some((file) => fileFolded(new Map(), file)),
+    false,
+  );
+  const rows = detailRows(files, new Map());
+  strictEqual(rows.length, DIFF_LIMIT.rows);
+  strictEqual(new Set(rows.map((row) => row.key)).size, rows.length);
+  // Each file's header and hunk, then every line: 16,769 rows.
+  const last = rows.at(-1);
+  deepStrictEqual(
+    [last?.kind, last?.kind === "note" ? last.words : ""],
+    ["note", "7770 more rows not shown: fold files to see the rest"],
+  );
+});
+
+test("a commit's file of more than a thousand lines starts folded and says why; unfolded by hand it shows its lines, folded again by hand it says nothing", () => {
+  const files = madeUpFiles([1200, 3]);
+  const [big] = files;
+  /** @type {Map<string, boolean>} the human's decisions, by path */
+  const none = new Map();
+  const first = detailRows(files, none);
+  strictEqual(detailKinds(first), "file note file hunk line line line");
+  const note = first[1];
+  strictEqual(
+    note.kind === "note" ? note.words : "",
+    "Folded for its size: 1200 lines",
+  );
+  // A click on a file's header stores the opposite of how it shows.
+  const unfolded = new Map([[big.path, !fileFolded(none, big)]]);
+  const opened = detailRows(files, unfolded);
+  strictEqual(opened.filter((row) => row.kind === "line").length, 1203);
+  strictEqual(
+    opened.some((row) => row.kind === "note"),
+    false,
+  );
+  const refolded = new Map([[big.path, !fileFolded(unfolded, big)]]);
+  strictEqual(
+    detailKinds(detailRows(files, refolded)),
+    "file file hunk line line line",
   );
 });

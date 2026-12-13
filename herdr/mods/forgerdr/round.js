@@ -157,6 +157,45 @@ export const codeWindow = (code, shift) => {
  * @property {boolean} binary
  */
 
+// How much of a diff the lists of Changes and of a commit in the Git panel draw: v_virtual_list takes no more than
+// 10000 rows' heights.
+export const DIFF_LIMIT = Object.freeze({ bigFile: 1000, rows: 9000 });
+
+/** The lines of a file's diff: those of its hunks. @param {DiffFile} file */
+export const diffLines = (file) =>
+  file.hunks.reduce((sum, hunk) => sum + hunk.lines.length, 0);
+
+/** @param {DiffFile} file */
+export const startsFolded = (file) => diffLines(file) > DIFF_LIMIT.bigFile;
+
+/** What the note under a file folded for its size says. @param {DiffFile} file */
+export const sizeNote = (file) =>
+  `Folded for its size: ${diffLines(file)} lines`;
+
+/**
+ * What the last row of a list cut short says.
+ * @param {number} left the rows left out
+ * @param {string} what what to fold to see them
+ */
+export const moreNote = (left, what) =>
+  `${left} more rows not shown: fold ${what} to see the rest`;
+
+/**
+ * A list's rows, as many as it takes: past DIFF_LIMIT.rows, the first ones and, last, a row that tells how many were
+ * left out.
+ * @template T
+ * @param {T[]} rows
+ * @param {(left: number) => T} more the last row, for how many were left out
+ * @returns {T[]}
+ */
+export const capRows = (rows, more) =>
+  rows.length <= DIFF_LIMIT.rows
+    ? rows
+    : [
+        ...rows.slice(0, DIFF_LIMIT.rows - 1),
+        more(rows.length - DIFF_LIMIT.rows + 1),
+      ];
+
 /**
  * @typedef {object} ParsedDiff
  * @property {DiffFile[]} files
