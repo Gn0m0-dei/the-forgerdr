@@ -206,6 +206,42 @@ const linesOf = (text) =>
     .map((line) => line.trim())
     .filter((line) => line !== "");
 
+// What separates items: spaces, lines and the | between a skill's arguments, none of which a URL or an id holds.
+const SEPARATOR = Object.freeze({ any: /[\s|]+/, last: /[\s|]$/ });
+
+/**
+ * The items in a field's text, in order.
+ * @param {string} text
+ */
+export const itemsOf = (text) =>
+  text.split(SEPARATOR.any).filter((item) => item !== "");
+
+/**
+ * @typedef {object} FieldSplit
+ * @property {string} stays
+ * @property {string[]} follow the new fields' items, "" for the empty one
+ */
+
+/**
+ * A field's text after a change, as fields that take one item each: the first item stays, the others go a field each
+ * after it, in order, and a separator after an item opens an empty one, as Enter does.
+ * @param {string} text
+ * @returns {FieldSplit}
+ */
+export const splitField = (text) => {
+  const [stays = "", ...more] = itemsOf(text);
+  return {
+    follow: stays !== "" && SEPARATOR.last.test(text) ? [...more, ""] : more,
+    stays,
+  };
+};
+
+/**
+ * What a list of fields gives the preview, as one field gave it: its items, a line each, the empty fields left out.
+ * @param {string[]} values
+ */
+export const fieldsText = (values) => values.flatMap(itemsOf).join("\n");
+
 /**
  * A work item's or an issue's URL from its number, in a forge's backlog; empty without one.
  * @param {import("./modes.js").ModeKind} kind

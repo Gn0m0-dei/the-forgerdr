@@ -1,13 +1,13 @@
 // Start work (design 12–12e, after the forge's mode): a forge's work started as the forgerdr skills a human would type,
-// as its mode takes it (roles/mode.js). Chat asks what to work on; GitHub and GitLab take issues by URL or #number;
-// Azure DevOps takes work items by URL or id, an id completed with its backlog; OpenSpec lists its changes to tick and
-// takes new ones to spec. The work starts here or each in a worktree (/forgerdr:workitem or /forgerdr:worktree),
-// manual or auto, in one session of the space shown; a new change opens a spec session in the main checkout. Review,
-// the same in every mode, opens a review per pull request URL of any provider, a field each and + for one more, each
-// in a tab of its own beside its review view, as the review key does. Security audits one of the forge's checkouts,
-// picked, with its work item when given: its security session parked behind its view, as /forgerdr:security in the
-// app does. The preview says what each line starts and skips what it cannot, saying why. ⌘↵ starts it all, Esc or
-// Cancel leaves.
+// as its mode takes it (roles/mode.js). Chat asks what to work on; GitHub and GitLab take issues by URL or #number and
+// Azure DevOps work items by URL or id, an id completed with its backlog, a field each and + for one more, as Review
+// takes pull requests; OpenSpec lists its changes to tick and takes new ones to spec. The work starts here or each in
+// a worktree (/forgerdr:workitem or /forgerdr:worktree), manual or auto, in one session of the space shown; a new
+// change opens a spec session in the main checkout. Review, the same in every mode, opens a review per pull request URL
+// of any provider, each in a tab of its own beside its review view, as the review key does. Security audits one of the
+// forge's checkouts, picked, with its work item when given: its security session parked behind its view, as
+// /forgerdr:security in the app does. The preview says what each item starts and skips what it cannot, saying why. ⌘↵
+// starts it all, Esc or Cancel leaves.
 import {
   h_flex,
   Input,
@@ -45,12 +45,15 @@ import {
   changeRows,
   checkoutName,
   checkoutsOf,
+  fieldsText,
   ideaLaunches,
+  itemsOf,
   launchPlace,
   pickedCheckout,
   reviewRows,
   securityLaunches,
   securityRows,
+  splitField,
   startLaunches,
   workRows,
 } from "../start.js";
@@ -93,11 +96,11 @@ const TAB = Object.freeze({
 
 /** @typedef {typeof TAB[keyof typeof TAB]} Tab */
 
-// The work tab of each mode: its icon and name, the question over its text and what the text takes.
+// The work tab of each mode: its icon and name, the question over what it takes and the hint under it.
 /** @type {Record<ModeKind, { glyph: import("../kit/sprites.js").IconName, label: string, ask: string, hint: string }>} */
 const WORK = Object.freeze({
   azure: {
-    ask: "Work items · one URL or id a line",
+    ask: "Work items · one URL or id a field",
     glyph: ICON.board,
     hint: "1234, AB#1234 or https://dev.azure.com/…/_workitems/edit/1234",
     label: "Work items",
@@ -109,13 +112,13 @@ const WORK = Object.freeze({
     label: "Chat",
   },
   github: {
-    ask: "Issues · one URL or #number a line",
+    ask: "Issues · one URL or #number a field",
     glyph: ICON.board,
     hint: "#12 or https://github.com/owner/repo/issues/12",
     label: "Issues",
   },
   gitlab: {
-    ask: "Issues · one URL or #number a line",
+    ask: "Issues · one URL or #number a field",
     glyph: ICON.board,
     hint: "#12 or https://gitlab.com/group/repo/-/issues/12",
     label: "Issues",
@@ -127,6 +130,89 @@ const WORK = Object.freeze({
     label: "OpenSpec",
   },
 });
+
+/** @type {ReadonlySet<ModeKind>} the modes whose work tab takes an item a field */
+const ITEM_MODES = new Set([MODE.azure, MODE.github, MODE.gitlab]);
+
+/**
+ * A field of a list, with an id of its own for its elements.
+ * @typedef {object} Field
+ * @property {number} id
+ * @property {InputState} state
+ */
+
+/** Moves the keyboard onto a field, its caret at the end. @param {InputState} state */
+const focusEnd = (state) => {
+  const end = state.value().length;
+  state.focus();
+  state.set_selected_range({ end, start: end });
+};
+
+/**
+ * Fields that take one item each, one at least: items pasted or typed after the first go a field each (splitField),
+ * Enter adds the next, ⌘↵ starts the work.
+ * @param {string} key what its elements' ids start with
+ * @param {string} placeholder
+ * @param {() => void} onStart
+ */
+const fieldList = (key, placeholder, onStart) => {
+  /** @type {Field[]} */
+  let fields = [];
+  let next = 0;
+
+  /** A field for one more item, last. @param {string} [value] */
+  const add = (value = "") => {
+    const id = next;
+    next += 1;
+    const state = InputState.new({ placeholder, value });
+    state.on("change", (_event, cx) => {
+      const text = state.value();
+      const { follow, stays } = splitField(text);
+      if (stays !== text) {
+        state.set_value(stays);
+        const last = follow.map((one) => add(one)).at(-1);
+        if (last !== undefined) focusEnd(last);
+      }
+      cx.notify();
+    });
+    state.on("submit", (event, cx) => {
+      if (event.secondary) onStart();
+      else {
+        add().focus();
+        cx.notify();
+      }
+    });
+    fields = [...fields, { id, state }];
+    return state;
+  };
+  add();
+
+  return {
+    add,
+    /** Drops a field and gives the keyboard to the one before it, or to the first. @param {number} id */
+    drop: (id) => {
+      const index = fields.findIndex((one) => one.id === id);
+      fields.find((one) => one.id === id)?.state.release();
+      fields = fields.filter((one) => one.id !== id);
+      const kept = fields.at(Math.max(index - 1, 0));
+      if (kept !== undefined) focusEnd(kept.state);
+    },
+    fields: () => fields,
+    key,
+    lines: () => fieldsText(fields.map((one) => one.state.value())),
+    release: () => {
+      for (const one of fields) one.state.release();
+    },
+    /** Items given before the list showed: the first in its first field, the others a field each. @param {string[]} items */
+    seed: (items) => {
+      const [first = "", ...more] = items;
+      fields.at(0)?.state.set_value(first);
+      for (const one of more) add(one);
+    },
+  };
+};
+
+/** @typedef {ReturnType<typeof fieldList>} FieldList */
 
 /**
  * Opens Start work on the space a forge shows.
@@ -188,44 +274,16 @@ export const start = (cx) => {
   const work = TextareaState.new({ rows: 4 });
   work.on("change", (_event, cx) => cx.notify());
 
-  /** @type {{ id: number, state: InputState }[]} the pull requests to review, a field each, one at least */
-  let urls = [];
-  let nextUrl = 0;
-
-  /** A field for one more pull request, last. @param {string} [value] */
-  const addUrl = (value = "") => {
-    const id = nextUrl;
-    nextUrl += 1;
-    const state = InputState.new({
-      placeholder: "A pull request URL: GitHub, GitLab or Azure DevOps",
-      value,
-    });
-    // Several URLs pasted into one field go a field each.
-    state.on("change", (_event, cx) => {
-      const [first = "", ...more] = state.value().trim().split(/\s+/);
-      if (more.length > 0) {
-        state.set_value(first);
-        for (const one of more) addUrl(one);
-      }
-      cx.notify();
-    });
-    state.on("submit", (_event, cx) => {
-      addUrl().focus();
-      cx.notify();
-    });
-    urls = [...urls, { id, state }];
-    return state;
-  };
-  addUrl();
-
-  /** @param {number} id */
-  const dropUrl = (id) => {
-    urls.find((one) => one.id === id)?.state.release();
-    urls = urls.filter((one) => one.id !== id);
-  };
-
-  // The pull requests given, a line each, as the preview reads them.
-  const urlLines = () => urls.map((one) => one.state.value()).join("\n");
+  const workItems = fieldList(
+    "start-work",
+    "An item: its URL or its number",
+    () => act(),
+  );
+  const urls = fieldList(
+    "start-url",
+    "A pull request URL: GitHub, GitLab or Azure DevOps",
+    () => act(),
+  );
 
   let pickedSpace = target.space;
   const auditedCheckout = () => pickedCheckout(target.checkouts, pickedSpace);
@@ -253,6 +311,9 @@ export const start = (cx) => {
           info = await readForge(target.dir);
           // Ideas are worked where they are said; items each in a worktree of their own.
           if (kind() === MODE.chat) way = { ...way, where: "here" };
+          // What was written while the forge was read went into the box chat shows meanwhile.
+          if (ITEM_MODES.has(kind()))
+            workItems.seed(itemsOf(ideasNow().join("\n")));
           cx.notify();
           if (kind() !== MODE.openspec) return;
           changes = await readChanges(target.dir);
@@ -298,13 +359,15 @@ export const start = (cx) => {
     return {
       ideas: [],
       rows:
-        info.state === "ready" ? workRows(work.value(), info.value, way) : [],
+        info.state === "ready"
+          ? workRows(workItems.lines(), info.value, way)
+          : [],
     };
   };
 
   /** @type {Record<Tab, () => Launch[]>} */
   const launchesOf = {
-    review: () => startLaunches(reviewRows(urlLines()), way, PROMPT, MOD),
+    review: () => startLaunches(reviewRows(urls.lines()), way, PROMPT, MOD),
     security: () =>
       securityLaunches(auditedCheckout(), item.value(), PROMPT, MOD),
     work: () => {
@@ -318,7 +381,14 @@ export const start = (cx) => {
 
   const launches = () => launchesOf[tab]();
 
-  const act = () => launch(launches());
+  // ⌘↵ in a field may reach the dialog's keys besides the field's submit: the work starts once.
+  let started = false;
+  const act = () => {
+    if (started) return;
+    const ready = launches();
+    launch(ready);
+    started = ready.length > 0;
+  };
 
   /** @param {Context} _cx */
   const render = (_cx) => {
@@ -326,7 +396,7 @@ export const start = (cx) => {
     const mode = kind();
     const shape = WORK[mode];
     const now = workNow();
-    const reviews = reviewRows(urlLines());
+    const reviews = reviewRows(urls.lines());
     const audited = auditedCheckout();
     const audit = securityRows(audited, item.value());
     /** @type {Record<Tab, PreviewRow[]>} */
@@ -456,6 +526,51 @@ export const start = (cx) => {
         .border_color(k.accent)
         .child(Input.new(state).w_full().text_size(13).text_color(k.fg));
 
+    /**
+     * A list's fields, a ✕ on each while another is left, and the control that adds one more.
+     * @param {FieldList} list
+     */
+    const fieldRows = (list) => [
+      v_flex()
+        .id(`${list.key}s`)
+        .max_h(240)
+        .overflow_y_scrollbar()
+        .gap(6)
+        .children(
+          list.fields().map((field) =>
+            h_flex()
+              .flex_none()
+              .gap(8)
+              .items_center()
+              .child(lineBox(field.state, `${list.key}-${field.id}`).flex_1())
+              .when(list.fields().length > 1, (el) =>
+                el.child(
+                  control(
+                    div().p(4).child(icon(ICON.close, k.muted)),
+                    `${list.key}-drop-${field.id}`,
+                    (cx) => {
+                      list.drop(field.id);
+                      cx.notify();
+                    },
+                  ),
+                ),
+              ),
+          ),
+        ),
+      control(
+        h_flex()
+          .gap(6)
+          .items_center()
+          .child(icon(ICON.add, k.accent))
+          .child(text("Add another", "ui", 13, k.accent)),
+        `${list.key}-add`,
+        (cx) => {
+          list.add().focus();
+          cx.notify();
+        },
+      ),
+    ];
+
     const preview = () =>
       v_flex()
         .w(340)
@@ -481,7 +596,7 @@ export const start = (cx) => {
                   .p(10)
                   .child(
                     wrapped(
-                      "Each line shows here with what it starts.",
+                      "Each item shows here with what it starts.",
                       "ui",
                       12,
                       k.muted,
@@ -717,7 +832,7 @@ export const start = (cx) => {
             .min_w(0)
             .gap(10)
             .child(fieldLabel(shape.ask))
-            .child(textBox(work, 160))
+            .children(fieldRows(workItems))
             .child(wrapped(shape.hint, "ui", 11, k.muted))
             .child(wayRow()),
         )
@@ -735,48 +850,7 @@ export const start = (cx) => {
             .min_w(0)
             .gap(10)
             .child(fieldLabel("Pull requests · one URL a field"))
-            .child(
-              v_flex()
-                .id("start-urls")
-                .max_h(240)
-                .overflow_y_scrollbar()
-                .gap(6)
-                .children(
-                  urls.map((url) =>
-                    h_flex()
-                      .flex_none()
-                      .gap(8)
-                      .items_center()
-                      .child(lineBox(url.state, `start-url-${url.id}`).flex_1())
-                      .when(urls.length > 1, (el) =>
-                        el.child(
-                          control(
-                            div().p(4).child(icon(ICON.close, k.muted)),
-                            `start-url-drop-${url.id}`,
-                            (cx) => {
-                              dropUrl(url.id);
-                              cx.notify();
-                            },
-                          ),
-                        ),
-                      ),
-                  ),
-                ),
-            )
-            .child(
-              control(
-                h_flex()
-                  .gap(6)
-                  .items_center()
-                  .child(icon(ICON.add, k.accent))
-                  .child(text("Add another", "ui", 13, k.accent)),
-                "start-url-add",
-                (cx) => {
-                  addUrl().focus();
-                  cx.notify();
-                },
-              ),
-            )
+            .children(fieldRows(urls))
             .child(
               wrapped(
                 "Any provider, whatever the forge's mode: each review picks its CLI by the URL. Yours get review-own, others review-other.",
@@ -1037,7 +1111,8 @@ export const start = (cx) => {
       loading?.cancel();
       work.release();
       item.release();
-      for (const url of urls) url.state.release();
+      workItems.release();
+      urls.release();
     },
     render,
   };

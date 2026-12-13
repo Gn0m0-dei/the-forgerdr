@@ -123,13 +123,16 @@ import {
   changeRows,
   checkoutName,
   checkoutsOf,
+  fieldsText,
   ideaLaunches,
+  itemsOf,
   launchPlace,
   linkOf,
   pickedCheckout,
   reviewRows,
   securityLaunches,
   securityRows,
+  splitField,
   startLaunches,
   titleOf,
   workRows,
@@ -1690,6 +1693,65 @@ test("an Azure DevOps forge's work: its work items by URL or id", () => {
     ],
   );
   strictEqual(rows[0].action, "here · /forgerdr:workitem --auto");
+});
+
+test("a paste of several items into one field goes a field each, in order", () => {
+  deepStrictEqual(
+    itemsOf(
+      " #12  https://github.com/northwind/orders/issues/15\n#20 | AB#7|\t1234 ",
+    ),
+    [
+      "#12",
+      "https://github.com/northwind/orders/issues/15",
+      "#20",
+      "AB#7",
+      "1234",
+    ],
+  );
+  deepStrictEqual(itemsOf("#12"), ["#12"]);
+  deepStrictEqual(itemsOf(" | \n "), []);
+});
+
+test("what a list of fields starts: its items, the empty fields left out", () => {
+  const github = { ...ORDERS, host: "github.com", mode: "github" };
+  const fields = [
+    "#12",
+    "",
+    "  https://github.com/northwind/orders/issues/15 ",
+    " ",
+    "fix",
+  ];
+  const field = "#12\nhttps://github.com/northwind/orders/issues/15\nfix";
+  strictEqual(fieldsText(fields), field);
+  deepStrictEqual(
+    startLaunches(workRows(fieldsText(fields), github, WAY), WAY, "/p"),
+    [
+      {
+        argv: [
+          "claude",
+          "/forgerdr:worktree https://github.com/northwind/orders/issues/12 | https://github.com/northwind/orders/issues/15",
+        ],
+        name: "forgerdr worktree",
+      },
+    ],
+  );
+});
+
+test("a field keeps its first item: the rest go a field each, the last one focused", () => {
+  // Typed: a separator after an item opens the next field, as Enter does, and what follows is typed there.
+  deepStrictEqual(splitField("12 "), { follow: [""], stays: "12" });
+  deepStrictEqual(splitField("#12 |"), { follow: [""], stays: "#12" });
+  deepStrictEqual(splitField("#12 #"), { follow: ["#"], stays: "#12" });
+  // Pasted: one item a field, in order, and an empty one after a list that ends in a separator.
+  deepStrictEqual(splitField("#12 #15"), { follow: ["#15"], stays: "#12" });
+  deepStrictEqual(splitField("#12\n#15 | AB#7\n"), {
+    follow: ["#15", "AB#7", ""],
+    stays: "#12",
+  });
+  // One item stays as it is; separators with no item before them are dropped, with no field opened.
+  deepStrictEqual(splitField("#12"), { follow: [], stays: "#12" });
+  deepStrictEqual(splitField(" | "), { follow: [], stays: "" });
+  deepStrictEqual(splitField(" 12"), { follow: [], stays: "12" });
 });
 
 test("a review takes pull requests of any provider, whatever the forge's mode", () => {
