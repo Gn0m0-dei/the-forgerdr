@@ -9,9 +9,9 @@
 #   born   SessionStart: mends it, forgets the review or security view a session before it had (forge.review and
 #          forge.view, bin/forge-pr.sh and bin/forge-security.sh) and its security triage (forge-security.sh forget)
 #          unless the session is the same one resumed or compacted, and ties an agent's golem to the session that
-#          dispatched it (forge.parent, from FORGE_PARENT_TERMINAL, which hooks/agent-dispatch.sh sets), so the lanes
-#          and the sidebar list it under it, saying what agent it is (forge.agent, from FORGE_AGENT_TYPE), so the
-#          forge floor lights its review cell.
+#          dispatched it (forge.parent, from FORGE_PARENT_TERMINAL, which hooks/agent-dispatch.sh and
+#          bin/forge-security.sh set), so the lanes and the sidebar list it under it, saying what agent it is
+#          (forge.agent, from FORGE_AGENT_TYPE), so the forge floor lights its review cell.
 # shellcheck source-path=SCRIPTDIR/..
 set -euo pipefail
 

@@ -1,9 +1,10 @@
 #!/usr/bin/env bash
-# PreToolUse for SendMessage: inside the herdr app, a message to an agent this session dispatched (hooks/agent-dispatch.sh),
-# addressed by its agent name, goes to that agent's session. To an agent that is done it is its next task, worded with the
-# same report instructions as its first one and named by the message's summary; to one still on its task (an answer to
-# its question), it goes as it is. When the agent's terminal ended, hooks/agent-dispatch.sh reopens it, resuming its
-# Claude session, with the message as its task. Any other message is left alone.
+# PreToolUse for SendMessage: inside the herdr app, a message to an agent this session dispatched
+# (hooks/agent-dispatch.sh), addressed by its agent name, goes to that agent's session. To an agent that is done it is
+# its next task, worded with the same report instructions as its first one and named by the message's summary; to one
+# still on its task (an answer to its question), it goes as it is. When the agent's terminal ended,
+# hooks/agent-dispatch.sh reopens it, resuming its Claude session, with the message as its task. Any other message is
+# left alone.
 # shellcheck source-path=SCRIPTDIR/..
 set -euo pipefail
 
@@ -40,7 +41,6 @@ if [ -z "$socket" ]; then
   exit 0
 fi
 
-# To a done agent the message is a new task, named by its summary; to one still on its task, part of that task.
 message="$(printf '%s' "$input" | jq -r '.tool_input.message // empty')"
 if [ "$(jq -r .state "$record")" = "done" ]; then
   review_again

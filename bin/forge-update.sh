@@ -57,7 +57,7 @@ newest_release() {
     sort -t. -k1,1n -k2,2n -k3,3n | tail -n 1
 }
 
-# Whether one version is newer than another.
+# Whether a version is newer than another, number by number.
 newer() {
   [ "$1" != "$2" ] && [ "$(printf '%s\n%s\n' "$1" "$2" | sort -t. -k1,1n -k2,2n -k3,3n | tail -n 1)" = "$1" ]
 }

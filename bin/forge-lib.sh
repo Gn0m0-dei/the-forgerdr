@@ -250,7 +250,6 @@ forge_skills_context() {
     printf '\n'
   fi
   top="$(git -C "$cwd" rev-parse --show-toplevel 2>/dev/null)" || return 0
-  # Inside a submodule: the skills of the checkout that holds it, then whatever that checkout is told.
   holder="$(git -C "$cwd" rev-parse --show-superproject-working-tree 2>/dev/null || true)"
   if [ -n "$holder" ] && [ -d "$holder" ]; then
     skills="$(forge_skills_in "$holder/.claude/skills")"
@@ -626,7 +625,6 @@ forge_copy_listed() {
   printf '%s\n' "$count"
 }
 
-# Copies every ignored env file from a clone into a worktree, printing the count.
 forge_copy_env() {
   forge_env_files "$1" | forge_copy_listed "$1" "$2"
 }
@@ -678,10 +676,10 @@ forge_module_unpushed() {
 # The submodules of a worktree, at any depth, that hold work nothing else has, one per line: by its path from the
 # worktree's top when it is checked out, by its clone's place under the git folder's modules when it no longer is.
 # Each worktree has a clone of its own of every submodule, under its git folder (or inside the submodule's own, for one
-# added from a clone already there), which goes with it: so their
-# uncommitted files count, and every commit of those clones no remote has, in the submodules checked out and in the
-# ones that no longer are. The superproject's status shows none of the commits once it records them. Fails when git
-# cannot read a submodule or its clone: what cannot be read is never taken for clean.
+# added from a clone already there), which goes with it: so their uncommitted files count, and every commit of those
+# clones no remote has, in the submodules checked out and in the ones that no longer are. The superproject's status
+# shows none of the commits once it records them. Fails when git cannot read a submodule or its clone: what cannot be
+# read is never taken for clean.
 forge_submodule_work() {
   local gitdir listed module unpushed path left stands folder
   gitdir="$(git -C "$1" rev-parse --absolute-git-dir)" || return 1
@@ -941,7 +939,8 @@ forge_worktrees_dir() {
   printf '%s\n' "$dir"
 }
 
-# Path of a branch's worktree: <worktrees dir>/<repository>/<branch, its slashes made dashes>, as the herdr app names its own.
+# Path of a branch's worktree: <worktrees dir>/<repository>/<branch, its slashes made dashes>, as the herdr app names
+# its own.
 forge_worktree_path() {
   printf '%s/%s/%s\n' "$(forge_worktrees_dir)" "$(basename "$1")" "$(printf '%s' "$2" | tr '/' '-')"
 }
@@ -1012,7 +1011,6 @@ forge_open_space() {
   printf '%s\n' "$made"
 }
 
-# Forgets the spaces recorded for a path.
 forge_forget_space() {
   local file
   file="$(forge_spaces_file)"
@@ -1348,7 +1346,6 @@ forge_json_update() {
   jq "$@" "$file" > "$tmp" && mv "$tmp" "$file"
 }
 
-# Sets the state of a dispatched agent (working or done), and its task title when one is given, in its record.
 # A snapshot of what a worktree holds, tracked and untracked files alike (what .gitignore leaves out stays out), as a
 # commit no branch reaches; prints its id. The user's index is never touched: git adds to a copy of it. The commit is
 # signed by forgerdr, not the user: it is never pushed.
@@ -1426,6 +1423,7 @@ forge_json_entry() {
   if [ -z "$entry" ]; then rm -f "$file"; else printf '%s\n' "$entry"; fi
 }
 
+# Sets the state of a dispatched agent (working or done), and its task title when one is given, in its record.
 forge_agent_mark() {
   # shellcheck disable=SC2016 # a jq filter
   forge_json_update "$1" --arg state "$2" --arg title "${3:-}" '.state = $state | .title = (if $title == "" then .title else $title end)'

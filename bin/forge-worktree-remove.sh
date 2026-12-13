@@ -46,8 +46,8 @@ if [ -n "$plan" ]; then
   # git removes a worktree with submodules only by force, and then looks at nothing itself: the dialog says so.
   forced=false
   ! forge_has_submodules "$path" || forced=true
-  # A record a file, "XY path"; a rename or a copy, in either column, is followed by the record of its source, which is
-  # not listed. The status goes through stdin: thousands of untracked files would not fit in an argument.
+  # A record per file, "XY path"; a rename or a copy, in either column, is followed by the record of its source, which
+  # is not listed. The status goes through stdin: thousands of untracked files would not fit in an argument.
   # shellcheck disable=SC2016 # a jq filter
   git -C "$path" status --porcelain -z --untracked-files=all \
     | jq -Rsc --arg path "$path" --arg branch "$(git -C "$path" branch --show-current)" --arg submodules "$submodules" --argjson forced "$forced" '

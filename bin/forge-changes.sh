@@ -11,7 +11,8 @@
 #                    FORGE_CHANGES_DIFF_BYTES (4 MiB, under what the mod can read), its last line saying so, and a line
 #                    past 4000 characters is cut too. Past FORGE_CHANGES_NEW_MAX new files (400) the rest are left
 #                    out, a line saying so. A file git cannot read (no permission, a pipe, a folder with a repository
-#                    of its own, a folder that cannot be entered) is left out with a line "\ forgerdr: not shown: <path>", and hides no other.
+#                    of its own, a folder that cannot be entered) is left out with a line
+#                    "\ forgerdr: not shown: <path>", and hides no other.
 #   own <folder>     makes the folder the panel keeps its comments in, the user's alone (700) even when it was there
 #                    before: they hold lines of code. It takes away the hunk files there (hunk-*) a day old: the panel
 #                    hands a hunk to forge-git.sh discard-hunk in one and removes it after, unless the app stopped first.

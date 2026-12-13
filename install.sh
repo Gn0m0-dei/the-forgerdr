@@ -315,7 +315,7 @@ failure_detail() {
   printf '%s' "${detail:-$(failed_detail "$1")}"
 }
 
-# --- removed on purpose ------------------------------------------------------------------------------------------------
+# --- removed on purpose ----------------------------------------------------------------------------------------------
 
 # The pieces uninstalled on purpose, a line each, from removed.json ({"pieces": [...]}). Plain shell, as the writing:
 # jq may be one of them.
@@ -545,7 +545,7 @@ any_uses_sudo() {
   return 1
 }
 
-# --- how ----------------------------------------------------------------------------------------------------------------
+# --- how -------------------------------------------------------------------------------------------------------------
 
 have() { command -v "$1" >/dev/null 2>&1; }
 
@@ -696,7 +696,7 @@ checksum_listed() {
   return 1
 }
 
-# --- the screen ----------------------------------------------------------------------------------------------------------
+# --- the screen ------------------------------------------------------------------------------------------------------
 
 # Colours and the spinner only on a terminal that wants them (no-color.org). The colours are forgerdr's: the forge's
 # from its brand, the states' from its forge-night theme; in true colour when the terminal says it has it, else the

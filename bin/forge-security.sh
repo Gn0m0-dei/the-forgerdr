@@ -147,7 +147,6 @@ listed_tab() {
 # beside it, and is not the last of its space, which would close the space too. A tab the app does not list stays.
 readonly CLOSABLE='. != null and (.terminals | type) == "array" and (.terminals | length) == 0 and .space_tabs > 1'
 
-# launch fails, saying why.
 cannot_launch() {
   forge_die "cannot open the security session: $1"
 }
@@ -248,7 +247,6 @@ open() {
   printf '%s\n' "$tab"
 }
 
-# The findings a filter sets need a triage open in this terminal: the skill opens it first.
 readonly OPENED='if triage then . else error("no triage is open in this terminal: forge-security.sh open first") end'
 
 # Sets this session's findings from the skill's file. jq takes them from a copy, as a file: a long audit would not fit
