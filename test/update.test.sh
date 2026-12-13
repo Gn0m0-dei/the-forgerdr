@@ -134,18 +134,15 @@ expect "the notes hold the versions after the installed one, newest first" \
 expect "only its owner can read the folder" 700 "$(stat -c %a "$FORGE_UPDATE_DIR" 2>/dev/null || stat -f %Lp "$FORGE_UPDATE_DIR")"
 expect "nor the state" 600 "$(stat -c %a "$state" 2>/dev/null || stat -f %Lp "$state")"
 
-# Up to date: no notes left from before.
 installed 0.37.0
 expect "check up to date succeeds" 0 "$(status_of bash "$script" check)"
 expect "up to date, both versions match" '["0.37.0","0.37.0"]' "$(field '[.installed, .latest]')"
 expect "up to date, no notes" false "$([ -e "$notes" ] && echo true || echo false)"
 
-# The network down: the state stays as it was.
 before="$(cat "$state")"
 expect "check without network fails" 1 "$(FAKE_NET_DOWN=1 status_of bash "$script" check)"
 expect "check without network keeps the state" "$before" "$(cat "$state")"
 
-# Notes that cannot be read do not keep the check from saying there is a release.
 reset
 expect "check without notes succeeds" 0 "$(FAKE_CURL_FAILS=1 status_of bash "$script" check)"
 expect "check without notes still finds the release" '"0.37.0"' "$(field .latest)"
@@ -202,7 +199,6 @@ expect "apply whose pieces crash fails" 1 \
 expect "apply whose pieces crash says why" '["pieces: usage: install.sh [--uninstall]",null,null]' \
   "$(field '[.error, .applying, .step]')"
 
-# An updated plugin with no install.sh: a failed step, nothing run.
 reset
 bash "$script" check >/dev/null
 : > "$FAKE_DIR/calls"

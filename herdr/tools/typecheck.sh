@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # Type-checks the forgerdr mod's JavaScript against the type files the herdr app writes on every start: herdr.d.ts and
-# gpui-kit.d.ts in its home (HERDR_APP_HOME, ~/.config/herdr-app by default). Strict but for implicit any: every call
-# into herdr and gpui-kit is checked, the mod's own parameters stay untyped. The files match the app installed here, so
-# the check runs where the app is, and says so and passes where it is not (CI).
+# gpui-kit.d.ts in its home (HERDR_APP_HOME, ~/.config/herdr-app by default). Strict but for implicit any and null
+# checks: every call into herdr and gpui-kit is checked, the mod's own parameters stay untyped. The files match the app
+# installed here, so the check runs where the app is, and says so and passes where it is not (CI).
 # Usage: herdr/tools/typecheck.sh
 set -euo pipefail
 

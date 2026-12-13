@@ -136,7 +136,6 @@ expect "reads touch no index" same "$(cmp -s .git/index "$sandbox/index.before" 
 expect "a folder outside git is refused" 1 "$(status_of git_ refs "$sandbox")"
 expect "an unknown command is refused" 1 "$(status_of git_ nope)"
 
-# Operations, on a clone of their own.
 ops="$sandbox/ops"
 git clone -q "$origin" "$ops" 2>/dev/null
 cd "$ops"

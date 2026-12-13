@@ -193,7 +193,6 @@ cp "$sandbox/src/themes/forge-night.json" "$app/themes/forge-night.json"
 bash "$install" >/dev/null
 expect "one with the same content is taken over" yes "$([ -n "$(jq -r '.files["themes/forge-night.json"] // empty' "$manifest")" ] && echo yes || echo no)"
 
-# --remove takes away what it installed, and leaves the theme and what was changed.
 printf 'changed\n' >> "$app/mods/forgerdr/main.js"
 printf '// types\n' > "$app/mods/forgerdr/gpui-kit.d.ts"
 printf '{}\n' > "$profile/state.json"
@@ -215,7 +214,6 @@ expect "and its settings the person changed, saying so" "monokai yes" \
   "$(jq -r .theme "$profile/settings.json") $(contains "$out" "$kept_line: ttt/settings.json")"
 rm -rf "$app" "$profile"
 
-# --dev: a copy of this checkout's mod beside it, as forgerdr-dev.
 jq '.toast = "forgerdr"' "$sandbox/src/layouts/forgerdr.json" > "$sandbox/l.json" &&
   mv "$sandbox/l.json" "$sandbox/src/layouts/forgerdr.json"
 fakes_reset
@@ -235,7 +233,6 @@ expect "whose settings it keeps a copy of too" yes "$(exists "$last")"
 expect "and the dev layout shown with --switch" yes "$(called herdr-app "do" layout.switch --name forgerdr-dev)"
 expect "the stable mod is not installed by --dev" no "$(exists "$app/mods/forgerdr")"
 
-# Run again, --dev brings the copy in step: changed files, new ones, and the ones gone from the checkout.
 printf '// edited\n' >> "$sandbox/src/mods/forgerdr/main.js"
 touch -t 203001010000 "$sandbox/src/mods/forgerdr/main.js"
 printf 'export const x = 1;\n' > "$sandbox/src/mods/forgerdr/extra.js"
@@ -245,7 +242,6 @@ expect "an edited file is copied again" "// edited" "$(tail -n 1 "$dev/main.js")
 expect "a new file is copied, a removed one goes" "yes no" "$(exists "$dev/extra.js") $(exists "$dev/assets.js")"
 expect "its name.js stays" 'export const MOD = "forgerdr-dev";' "$(tail -n 1 "$dev/name.js")"
 
-# --watch keeps it in step until stopped.
 FORGE_WATCH_PAUSE=0.1 bash "$install" --dev --watch > "$sandbox/watch.log" 2>&1 &
 watcher=$!
 for _ in $(seq 1 50); do grep -qs 'watching' "$sandbox/watch.log" && break; sleep 0.1; done
@@ -268,7 +264,6 @@ bash "$install" --dev --remove >/dev/null
 expect "--dev --remove takes the dev mod and layout" "no no" "$(exists "$dev") $(exists "$app/layouts/forgerdr-dev.json")"
 expect "leaving the checkout as it is" yes "$(exists "$sandbox/src/mods/forgerdr/main.js")"
 
-# --sounds: the app's alert sounds (settings.json) are the forge's, the person's own kept; --remove takes them away.
 settings="$app/settings.json"
 printf '{"zoom":1,"sounds":{"enabled":true}}\n' > "$settings"
 bash "$install" --sounds >/dev/null
@@ -298,7 +293,6 @@ printf '{ "zoom": 1, // a comment\n}\n' > "$settings"
 expect "settings that are not plain JSON are refused" 1 "$(status_of bash "$install" --sounds)"
 expect "and left as they were" yes "$(contains "$(cat "$settings")" "// a comment")"
 
-# XDG_CONFIG_HOME, when set, holds the profile.
 export XDG_CONFIG_HOME="$sandbox/config home"
 bash "$install" >/dev/null
 expect "with XDG_CONFIG_HOME set, the profile goes under it" "yes yes" \

@@ -283,8 +283,9 @@ for (const [title, glyph] of Object.entries(GLYPHS)) {
 
 // The GNOMEMARK stamp (design 05b, after the mark), tilted as the design lays it, in two layers: its body, which the mod
 // tints dark and see-through, and its ink, which it tints gold for a yes and red for a no: a double frame, the gnome
-// (the default head at twice its size, its outline, eyes, band and shades left as paper) and GNOMEMARK over MARKED BY THE MASTER in the
-// stamp's own letters (design/stamp-letters.txt). Tilted, it is drawn smooth, not in crisp pixels.
+// (the default head at twice its size, its outline, eyes, band and the shades of its hat and beard left as paper) and
+// GNOMEMARK over MARKED BY THE MASTER in the stamp's own letters (design/stamp-letters.txt). Tilted, it is drawn
+// smooth, not in crisp pixels.
 const STAMP = Object.freeze({ height: 46, tilt: -10, width: 184 });
 const STAMP_INK = new Set(["H", "S", "s", "C", "W"]);
 

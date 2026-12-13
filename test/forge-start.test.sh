@@ -51,7 +51,6 @@ export PATH="$sandbox/bin:$tools:/usr/bin:/bin"
 
 info() { bash "$bin" info "$1" | jq -r "$2"; }
 
-# The origin, whatever its form.
 github="$(repo github https://github.com/northwind/orders.git)"
 expect "github origin" "github northwind/orders orders" "$(info "$github" '"\(.provider) \(.project) \(.repo)"')"
 gitlab="$(repo gitlab git@gitlab.example.com:shop/web/storefront.git)"
@@ -92,7 +91,6 @@ mv "$github" "$sandbox/orders"
 github="$sandbox/orders"
 expect "and the project's own when set" openspec "$(info "$github" '.spec')"
 
-# The forge's mode and backlog.
 expect "a forge's mode, its spec mode and no backlog" "orders openspec openspec " \
   "$(info "$github" '"\(.key) \(.mode) \(.spec) \(.backlog)"')"
 printf '[mode.projects]\nazure = "azure"\n[spec.projects]\nazure = "azure"\norders = "openspec"\n[backlog.projects]\nazure = "https://dev.azure.com/other/Backlog"\n' > "$FORGERDR_CONFIG"
@@ -112,7 +110,6 @@ bash "$(dirname "$bin")/forge-config.sh" set spec openspec specs >/dev/null
 expect "as its spec mode takes them" "integration|ignored" "$(info "$specs" '.openspec_notes | map(.kind) | join("|")')"
 expect "and none where all is well" "[]" "$(info "$lonely" '.openspec_notes | tojson')"
 
-# The OpenSpec changes, of the repository or of its store.
 printf '{"changes":[{"name":"fix-scroll","completedTasks":0,"totalTasks":0,"status":"no-tasks"},{"name":"add-inbox","completedTasks":2,"totalTasks":3,"status":"in-progress"}],"root":"x","status":[]}\n' \
   > "$sandbox/changes.json"
 mkdir -p "$github/openspec"
@@ -178,7 +175,6 @@ printf '[spec.projects]\norders = "openspec:gone"\n' > "$FORGERDR_CONFIG"
 expect "a store OpenSpec does not know says why and how" "Unknown store gone.|Pass a registered store id." \
   "$(bash "$bin" changes "$github" | jq -r '"\(.error)|\(.fix)"')"
 
-# The OpenSpec store in a folder.
 mkdir -p "$sandbox/team-specs" "$sandbox/unhealthy-specs" "$sandbox/New Specs"
 jq -cn --arg root "$(cd "$sandbox/team-specs" && pwd -P)" '{stores: [{id: "team", root: $root}], status: []}' > "$sandbox/stores.json"
 expect "a folder registered already is its store" team "$(bash "$bin" register "$sandbox/team-specs" | jq -r '.id')"
@@ -245,7 +241,6 @@ rm "$sandbox/init.fails"
 expect "so trying again works, in a folder with spaces in its name" "true|Shop Docs|$real_shelf/Shop Docs|made" \
   "$(init "$shelf/Shop Docs" '"\(.ok)|\(.name)|\(.repo)"')|$(made "$shelf/Shop Docs")"
 
-# Without the OpenSpec CLI.
 rm "$sandbox/bin/openspec"
 expect "says how to get it" "the OpenSpec CLI is not installed|/forgerdr:setup installs it" \
   "$(bash "$bin" register "$sandbox/team-specs" | jq -r '"\(.error)|\(.fix)"')"
@@ -260,7 +255,6 @@ printf 'gitdir: elsewhere\n' > "$sandbox/many/linked/.git"
 many="$(cd "$sandbox/many" && pwd -P)"
 expect "the repositories of a parent folder, by name" "$many|$many/api,$many/web" \
   "$(bash "$bin" repos "$sandbox/many" | jq -r '"\(.root)|\(.repos | join(","))"')"
-# A repository joined to its parent folder is read with the folder's key, mode and backlog.
 bash "$config" set mode azure folder >/dev/null
 bash "$config" set backlog https://dev.azure.com/acme/Shop folder >/dev/null
 expect "a repository read alone has its own key, mode and backlog" "api|chat|" "$(bash "$bin" info "$sandbox/folder/api" | jq -r '"\(.key)|\(.mode)|\(.backlog)"')"
