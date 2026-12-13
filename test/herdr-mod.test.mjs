@@ -53,6 +53,8 @@ import {
   armed,
   armingIn,
   cardsOf,
+  chooseOther,
+  choosePick,
   countsOf,
   denyAnswer,
   discussAnswer,
@@ -2818,6 +2820,51 @@ test("an option picked answers its question; a multi-select one takes several, i
     "Where should a pane remember its zoom level?": "global",
   });
   strictEqual(answersOf([zoomQuestion], {}, { 0: "   " }), null);
+});
+
+test("an answer of one's own goes to the question whose Other row it was typed under, even with one before it unanswered", () => {
+  const questions = [zoomQuestion, reposQuestion];
+  const typed = chooseOther({ others: {}, picks: {} }, 1, " front and docs ");
+  strictEqual(typed.others[0] ?? "", "");
+  strictEqual(typed.others[1], "front and docs");
+  strictEqual(answersOf(questions, typed.picks, typed.others), null);
+  const done = choosePick(questions, typed, 0, 0);
+  deepStrictEqual(answersOf(questions, done.picks, done.others), {
+    "Where should a pane remember its zoom level?": "per pane",
+    "Which repositories?": "front and docs",
+  });
+});
+
+test("the last choice of a question wins: an answer of one's own clears its picks, and a pick clears that answer", () => {
+  const questions = [zoomQuestion, reposQuestion];
+  let choices = choosePick(questions, { others: {}, picks: {} }, 1, 0);
+  choices = choosePick(questions, choices, 1, 1);
+  choices = choosePick(questions, choices, 0, 1);
+  choices = chooseOther(choices, 1, "docs");
+  deepStrictEqual(choices.picks[1] ?? [], []);
+  deepStrictEqual(choices.picks[0], ["per session"]);
+  deepStrictEqual(answersOf(questions, choices.picks, choices.others), {
+    "Where should a pane remember its zoom level?": "per session",
+    "Which repositories?": "docs",
+  });
+  choices = choosePick(questions, choices, 1, 0);
+  strictEqual(choices.others[1] ?? "", "");
+  deepStrictEqual(answersOf(questions, choices.picks, choices.others), {
+    "Where should a pane remember its zoom level?": "per session",
+    "Which repositories?": "front",
+  });
+});
+
+test("an empty answer of one's own takes back the one kept, and leaves the picks", () => {
+  const picked = choosePick([zoomQuestion], { others: {}, picks: {} }, 0, 0);
+  const kept = chooseOther(picked, 0, "   ");
+  deepStrictEqual(answersOf([zoomQuestion], kept.picks, kept.others), {
+    "Where should a pane remember its zoom level?": "per pane",
+  });
+  const own = chooseOther(picked, 0, "global");
+  const taken = chooseOther(own, 0, "");
+  strictEqual(taken.others[0] ?? "", "");
+  strictEqual(answersOf([zoomQuestion], taken.picks, taken.others), null);
 });
 
 test("each answer is one its request takes, as hooks/inbox.sh checks it", () => {

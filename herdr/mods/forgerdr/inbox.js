@@ -122,6 +122,14 @@ export const PLAN_MODE = Object.freeze({ auto: "auto", manual: "default" });
 /** Picked options, by question index: their labels, in the options' order. @typedef {Record<number, string[]>} Picks */
 /** What the human typed instead, by question index. @typedef {Record<number, string>} OtherAnswers */
 
+/**
+ * What the human chose for a card's questions: options picked, or an answer of their own typed instead (its Other
+ * row). The last choice of a question wins, so it has one or the other, and what shows chosen is what is sent.
+ * @typedef {object} Choices
+ * @property {Picks} picks
+ * @property {OtherAnswers} others
+ */
+
 const SECOND = 1000;
 const MINUTE_SECONDS = 60;
 const HOUR_SECONDS = 3600;
@@ -490,6 +498,37 @@ export const pickOption = (questions, picks, index, option) => {
           each === label ? !before.includes(each) : before.includes(each),
         );
   return { ...picks, [index]: picked };
+};
+
+/**
+ * The choices after the human picks option `option` of question `index` (pickOption): its answer of their own goes.
+ * @param {Question[]} questions
+ * @param {Choices} choices
+ * @param {number} index
+ * @param {number} option
+ * @returns {Choices}
+ */
+export const choosePick = (questions, { others, picks }, index, option) => ({
+  others: { ...others, [index]: "" },
+  picks: pickOption(questions, picks, index, option),
+});
+
+/**
+ * The choices after the human keeps an answer of their own to question `index`: it replaces the options picked. An
+ * empty one only takes back the one kept before, and the picks stay.
+ * @param {Choices} choices
+ * @param {number} index
+ * @param {string} text
+ * @returns {Choices}
+ */
+export const chooseOther = ({ others, picks }, index, text) => {
+  const answer = text.trim();
+  return answer
+    ? {
+        others: { ...others, [index]: answer },
+        picks: { ...picks, [index]: [] },
+      }
+    : { others: { ...others, [index]: "" }, picks };
 };
 
 /**
