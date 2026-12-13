@@ -3781,6 +3781,12 @@ test("a parked review session is a golem of its view's forge, at work as its ter
       ["t7", "sp1", "tb-42", "working", ""],
     ],
   );
+  strictEqual(
+    withParkedAgents(listed, terminals, REVIEW_SPACES).find(
+      (agent) => agent.address === "t7",
+    )?.since,
+    null,
+  );
 });
 
 test("the golems a parked review session spawns have their lanes in its view's space", () => {
