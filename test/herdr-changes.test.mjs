@@ -6,6 +6,7 @@ import { test } from "node:test";
 import {
   changesPrompt,
   checkoutsOf,
+  checkoutsToRead,
   commentsIn,
   gitOnly,
   holdsWords,
@@ -17,11 +18,13 @@ import {
   pinnedHeads,
   ROW_HEIGHT,
   ROW_PART,
+  readNext,
   rowPart,
   SESSION_KIND,
   serializeComments,
   sessionOptions,
   shownForge,
+  startRound,
   strayComments,
   summaryOf,
   topsOf,
@@ -252,6 +255,128 @@ test("the checkout open at first is the one the shown space works in, the deepes
   strictEqual(openAtFirst(TREE, "/work/shop"), null);
   strictEqual(openAtFirst(TREE, "/work/shop/api-old"), null);
   strictEqual(openAtFirst(TREE, ""), null);
+});
+
+test("the checkouts to read are the unfolded ones with no read of the forge's last, in the forge's order", () => {
+  const tops = [API, `${API}/vendor/kit`, REFUNDS, WEB];
+  const read = (at) => ({ at, diff: null, error: "" });
+  deepStrictEqual(checkoutsToRead(tops, new Set([API]), new Map(), 7), [API]);
+  deepStrictEqual(
+    checkoutsToRead(tops, new Set([API]), new Map([[API, read(7)]]), 7),
+    [],
+  );
+  deepStrictEqual(
+    checkoutsToRead(tops, new Set([API]), new Map([[API, read(6)]]), 7),
+    [API],
+  );
+  deepStrictEqual(checkoutsToRead(tops, new Set(), new Map(), 7), []);
+  deepStrictEqual(
+    checkoutsToRead(
+      tops,
+      new Set([WEB, REFUNDS, API]),
+      new Map([[REFUNDS, read(7)]]),
+      7,
+    ),
+    [API, WEB],
+  );
+  deepStrictEqual(
+    checkoutsToRead([API, WEB], new Set([REFUNDS]), new Map(), 7),
+    [],
+  );
+});
+
+const TOTAL_DIFF = [
+  "diff --git a/src/total.js b/src/total.js",
+  "--- a/src/total.js",
+  "+++ b/src/total.js",
+  "@@ -1 +1 @@",
+  "-let sum = 0;",
+  "+let sum = 1;",
+].join("\n");
+
+/**
+ * The loader's parts as the panel gives them, keeping what it logs and how often it remade the list.
+ * @param {object} [more]
+ */
+const loaderParts = (more = {}) => {
+  const logged = [];
+  const shown = { times: 0 };
+  const loaded = new Map();
+  const parts = {
+    loaded,
+    readDiff: async () => TOTAL_DIFF,
+    readForge: () => ({ at: 7, tops: [API, WEB] }),
+    remake: () => {
+      shown.times += 1;
+    },
+    report: (where, error) => logged.push([where, String(error)]),
+    toRead: (tops, at) => checkoutsToRead(tops, new Set([API]), loaded, at),
+    ...more,
+  };
+  return { logged, parts, shown };
+};
+
+test("the loader reads the next checkout to read and shows it, until none is left", async () => {
+  const { logged, parts, shown } = loaderParts();
+  const round = { at: 7, tops: [API, WEB] };
+  strictEqual(await readNext(round, parts), true);
+  deepStrictEqual(parts.loaded.get(API), {
+    at: 7,
+    diff: parseDiff(TOTAL_DIFF),
+    error: "",
+  });
+  strictEqual(await readNext(round, parts), false);
+  deepStrictEqual([shown.times, logged], [1, []]);
+});
+
+test("a diff that cannot be read is kept as why, logged and shown: the checkout tells it", async () => {
+  const { logged, parts, shown } = loaderParts({
+    readDiff: async () => {
+      throw new Error("git is away");
+    },
+  });
+  strictEqual(await readNext({ at: 7, tops: [API] }, parts), true);
+  deepStrictEqual(parts.loaded.get(API), {
+    at: 7,
+    diff: null,
+    error: "Error: git is away",
+  });
+  deepStrictEqual(logged, [
+    ["changes: a diff could not be read", "Error: git is away"],
+  ]);
+  strictEqual(shown.times, 1);
+});
+
+test("a fault of the panel's own while the loader shows a read is logged and ends the round; the read stays", async () => {
+  const { logged, parts } = loaderParts({
+    remake: () => {
+      throw new Error("the rows broke");
+    },
+  });
+  strictEqual(await readNext({ at: 7, tops: [API] }, parts), false);
+  strictEqual(parts.loaded.get(API)?.at, 7);
+  deepStrictEqual(logged, [["changes: the loader", "Error: the rows broke"]]);
+});
+
+test("a round starts on the forge's read, and the diffs of checkouts it no longer lists go", () => {
+  const { logged, parts } = loaderParts();
+  parts.loaded.set(API, { at: 6, diff: null, error: "" });
+  parts.loaded.set(REFUNDS, { at: 6, diff: null, error: "" });
+  deepStrictEqual(startRound(parts), { at: 7, tops: [API, WEB] });
+  deepStrictEqual([...parts.loaded.keys()], [API]);
+  deepStrictEqual(logged, []);
+});
+
+test("a round that cannot start is logged and does not start", () => {
+  const { logged, parts } = loaderParts({
+    readForge: () => {
+      throw new Error("no read of the forge");
+    },
+  });
+  strictEqual(startRound(parts), null);
+  deepStrictEqual(logged, [
+    ["changes: the loader", "Error: no read of the forge"],
+  ]);
 });
 
 test("the button counts the forge's changed files and the comments not sent yet", () => {

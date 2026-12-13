@@ -47,6 +47,7 @@ import { readAgents, readTerminals } from "../bridges/terminals.js";
 import {
   changesPrompt,
   checkoutsOf,
+  checkoutsToRead,
   commentsIn,
   fileKey,
   layoutRows,
@@ -56,10 +57,12 @@ import {
   pinnedHeads,
   ROW_HEIGHT,
   ROW_PART,
+  readNext,
   rowAt,
   rowPart,
   sessionOptions,
   shownForge,
+  startRound,
   summaryOf,
   withBody,
   withComment,
@@ -88,7 +91,6 @@ import {
   codeRoom,
   lineSpot,
   longestLine,
-  parseDiff,
   sendableTo,
   shownShift,
   sideDelta,
@@ -101,10 +103,12 @@ import { SIDE_PANEL } from "../sessions.js";
 /** @typedef {import("gpui-kit").NativeElement} NativeElement */
 /** @typedef {import("../changes.js").ChangeComment} ChangeComment */
 /** @typedef {import("../changes.js").CommentDraft} CommentDraft */
+/** @typedef {import("../changes.js").Loaded} Loaded */
+/** @typedef {import("../changes.js").LoaderParts} LoaderParts */
 /** @typedef {import("../changes.js").PanelRow} PanelRow */
 /** @typedef {import("../changes.js").SessionOption} SessionOption */
 /** @typedef {import("../changes.js").ShownForge} ShownForge */
-/** @typedef {import("../round.js").ParsedDiff} ParsedDiff */
+/** @typedef {import("../changes.js").TreeRepo} TreeRepo */
 /** @typedef {import("./role.js").Role} Role */
 
 const LIST = "changes-rows";
@@ -122,11 +126,6 @@ const DIM = 0.45;
 const EDITOR_LINES = 4;
 // How often the panel looks at how far the list was scrolled, to pin the heads of where it is.
 const PIN_EVERY = 120;
-
-/**
- * A checkout's diff as the panel holds it: read at a forge's read, or why it could not be.
- * @typedef {{ at: number, diff: ParsedDiff | null, error: string }} Loaded
- */
 
 /**
  * A comment being written: the line it is on; its id when it is one already kept, whose words are being changed.
@@ -150,6 +149,9 @@ const storeSession = (terminal) => {
     // Storage is away: the panel remembers for this run only.
   }
 };
+
+/** @param {TreeRepo[] | null} tree a forge's, null before it is read @returns {string[]} its checkouts, by folder */
+const topsIn = (tree) => checkoutsOf(tree ?? []).map(({ top }) => top);
 
 /**
  * @param {AsyncContext} cx
@@ -275,47 +277,50 @@ export const changes = (cx) => {
   // One loader: it reads the diffs of the checkouts unfolded whenever something nudges it, and never two at once. A
   // nudge that comes while it reads waits in `stale` for the next round.
   let stale = false;
-  /** @type {(() => void) | null} */
+  /** @type {(() => void) | null} set while the loader rests, until a nudge */
   let wake = null;
   const nudge = () => {
     stale = true;
     wake?.();
   };
+  /**
+   * The checkouts the loader reads; none while the panel is out of sight: the copy lives on behind the one that shows.
+   * @param {string[]} tops the forge's
+   * @param {number} at the forge's read
+   */
+  const toRead = (tops, at) =>
+    panelOnShow() === SIDE_PANEL.changes
+      ? checkoutsToRead(tops, openTops, loaded, at)
+      : [];
   // What the session bar's copy published last, as this copy saw it: a new read means the diffs are read again.
   let seen = 0;
   // Whether the panel was on show at the last look.
   let shown = false;
+  /** @type {LoaderParts} */
+  const loader = {
+    loaded,
+    readDiff,
+    readForge: () => ({
+      at: readChanges()?.at ?? 0,
+      tops: topsIn(treeNow()),
+    }),
+    remake: () => {
+      changed += 1;
+      remake();
+    },
+    report: logError,
+    toRead,
+  };
   const loading = checking()
     ? null
     : cx.spawn(async (task) => {
         for (;;) {
           stale = false;
-          const at = readChanges()?.at ?? 0;
-          const tops = checkoutsOf(treeNow() ?? []).map(({ top }) => top);
-          for (const top of loaded.keys())
-            if (!tops.includes(top)) loaded.delete(top);
-          for (const top of tops) {
-            // A panel out of sight reads nothing: the copy lives on behind the one that shows.
-            if (
-              panelOnShow() !== SIDE_PANEL.changes ||
-              !openTops.has(top) ||
-              loaded.get(top)?.at === at
-            )
-              continue;
-            try {
-              loaded.set(top, {
-                at,
-                diff: parseDiff(await readDiff(top)),
-                error: "",
-              });
-            } catch (error) {
-              loaded.set(top, { at, diff: null, error: String(error) });
-              logError("changes: a diff could not be read", error);
-            }
-            changed += 1;
-            remake();
+          const round = startRound(loader);
+          // The task's context stays out of the loader's tries: it throws once the build reloads or the copy closes,
+          // which is what ends this loop.
+          while (round !== null && (await readNext(round, loader)))
             task.notify();
-          }
           if (stale) continue;
           await new Promise((resolve) => {
             wake = () => resolve(undefined);
@@ -360,6 +365,13 @@ export const changes = (cx) => {
         const showing = panelOnShow() === SIDE_PANEL.changes;
         if (showing && !shown) nudge();
         shown = showing;
+        // So no checkout stays on `reading its changes…`.
+        if (
+          wake !== null &&
+          showing &&
+          checkoutsToRead(topsIn(tree), openTops, loaded, at).length > 0
+        )
+          nudge();
         // The comments and the forge's read come from other copies: the list follows them here.
         if (remake()) cx.notify();
       });

@@ -15,6 +15,10 @@ All notable changes to this project are documented here. The format follows
 
 - The comment rule is now one rule in the standards: comments only where they are needed, and always current. A comment says what the code cannot, never repeats it, is never commented-out code nor a second copy of something kept elsewhere, and is updated or removed in the same edit as the code it describes. Comments a tool reads, directives, license headers, a script's `Usage:` header and the `forge:` mark stay outside it. Both reviewers check it in the same words, and the reviewer no longer speaks of front-end code only.
 
+### Fixed
+
+- A checkout unfolded in Changes no longer stays on `reading its changes…` for good: an error while the panel reads its diffs is logged and the next read goes ahead, where before it stopped every read until the app restarted, and a checkout left with no read while the panel shows is read on the panel's next look, within half a second.
+
 ## [0.43.0] - 2026-11-29
 
 ### Added

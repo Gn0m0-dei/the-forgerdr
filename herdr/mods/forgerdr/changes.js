@@ -5,7 +5,14 @@
 // Pure: Node tests it (test/herdr-changes.test.mjs).
 import { forgeTree, groupForges } from "./forges.js";
 import { FORGE_LABEL, parentOf } from "./lanes.js";
-import { anchorComments, diffRows, plain, printable, SIDE } from "./round.js";
+import {
+  anchorComments,
+  diffRows,
+  parseDiff,
+  plain,
+  printable,
+  SIDE,
+} from "./round.js";
 import { paneLabel } from "./sessions.js";
 
 /** @typedef {import("herdr").AgentInfo} AgentInfo */
@@ -14,6 +21,7 @@ import { paneLabel } from "./sessions.js";
 /** @typedef {import("./forges.js").Folder} Folder */
 /** @typedef {import("./forges.js").PlaceGit} PlaceGit */
 /** @typedef {import("./lanes.js").LaneTerminal} LaneTerminal */
+/** @typedef {import("./log.js").ReportError} ReportError */
 /** @typedef {import("./round.js").Side} Side */
 
 /**
@@ -262,6 +270,85 @@ export const openAtFirst = (tree, folder) =>
   );
 
 /**
+ * A checkout's diff as the panel holds it: read at a forge's read, or why it could not be.
+ * @typedef {{ at: number, diff: ParsedDiff | null, error: string }} Loaded
+ */
+
+/**
+ * The checkouts whose diff the panel reads: the unfolded ones with no read of the forge's read at `at`.
+ * @param {string[]} tops the forge's checkouts, by folder
+ * @param {ReadonlySet<string>} openTops the checkouts unfolded
+ * @param {ReadonlyMap<string, Loaded>} loaded the diffs read, by checkout folder
+ * @param {number} at the forge's read now
+ * @returns {string[]} in the order of `tops`
+ */
+export const checkoutsToRead = (tops, openTops, loaded, at) =>
+  tops.filter((top) => openTops.has(top) && loaded.get(top)?.at !== at);
+
+/**
+ * A round of the panel's diff loader: the forge's read it reads against, and the forge's checkouts, by folder.
+ * @typedef {{ at: number, tops: string[] }} Round
+ */
+
+/**
+ * What the diff loader works with: the panel gives it whatever reaches the app, git or the list.
+ * @typedef {object} LoaderParts
+ * @property {Map<string, Loaded>} loaded the diffs read, by checkout folder
+ * @property {() => Round} readForge the forge's read and checkouts now
+ * @property {(tops: string[], at: number) => string[]} toRead the checkouts to read, as the panel stands now
+ * @property {(top: string) => Promise<string>} readDiff a checkout's diff, as git prints it
+ * @property {() => void} remake makes the list again, with what was read
+ * @property {ReportError} report
+ */
+
+/**
+ * Starts a round of the loader; the diffs of the checkouts the forge no longer lists go. A throw is a fault of the
+ * panel's own: logged, and no round starts.
+ * @param {Pick<LoaderParts, "loaded" | "readForge" | "report">} parts
+ * @returns {Round | null}
+ */
+export const startRound = ({ loaded, readForge, report }) => {
+  try {
+    const round = readForge();
+    for (const top of loaded.keys())
+      if (!round.tops.includes(top)) loaded.delete(top);
+    return round;
+  } catch (error) {
+    report("changes: the loader", error);
+    return null;
+  }
+};
+
+/**
+ * Reads the round's next checkout, asked again after every read: the human folds, unfolds and hides the panel
+ * meanwhile. A diff git cannot give is kept as why, for its checkout to tell; any other throw is a fault of the panel's
+ * own: logged, it ends the round.
+ * @param {Round} round
+ * @param {LoaderParts} parts
+ * @returns {Promise<boolean>} whether it read one
+ */
+export const readNext = async (
+  { at, tops },
+  { loaded, readDiff, remake, report, toRead },
+) => {
+  try {
+    const top = toRead(tops, at).at(0);
+    if (top === undefined) return false;
+    try {
+      loaded.set(top, { at, diff: parseDiff(await readDiff(top)), error: "" });
+    } catch (error) {
+      loaded.set(top, { at, diff: null, error: String(error) });
+      report("changes: a diff could not be read", error);
+    }
+    remake();
+    return true;
+  } catch (error) {
+    report("changes: the loader", error);
+    return false;
+  }
+};
+
+/**
  * What the Changes button tells without the panel: the files the forge changed, and the comments not sent yet.
  * @typedef {{ files: number, comments: number }} ChangesSummary
  */
@@ -456,7 +543,7 @@ export const ROW_HEIGHT = Object.freeze({
  * @property {TreeRepo[]} tree
  * @property {Set<string>} shutRepos the repositories folded, by name
  * @property {Set<string>} openTops the checkouts unfolded, by folder
- * @property {Map<string, { diff: ParsedDiff | null, error: string }>} loaded the diffs read, by checkout folder
+ * @property {Map<string, Loaded>} loaded the diffs read, by checkout folder
  * @property {Map<string, boolean>} folds the files folded (true), by fileKey; a file not there is open
  * @property {ChangeComment[]} comments
  * @property {Omit<CommentDraft, "body"> | null} composing the line a new comment is being written on
