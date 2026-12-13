@@ -11,7 +11,10 @@
 #                           path and theirs with symlinks resolved, as git names them; none for a folder inside git
 #   changes <dir>           the OpenSpec changes of its spec mode (this repository's, or its store's), with tasks done;
 #                           for a parent folder of repositories, its store's or those of each repository with OpenSpec,
-#                           each with its repository's name (repo)
+#                           each with its repository's name (repo) and the folder, where its work starts (folder), as
+#                           for a repository without one whose mode is its folder's; when none has it, or a repository
+#                           that is its own forge has none, the failure names the repositories it can be set up in
+#                           (repos: name, path), its main checkout; a worktree whose main checkout has it, none
 #   indexed <dir>           whether the forge a directory is of is indexed: {state: none | indexing | ready, root,
 #                           folder, repos, joined, code, project, indexed_at, failed}. Its root is the parent folder
 #                           of repositories the directory is or works with, else its repository; failed, what went
@@ -26,11 +29,15 @@
 #                           own project stays
 #   register <folder>       the OpenSpec store in a folder, registered when it is not yet: {id}
 #   setup <folder>          a new OpenSpec store made in a folder: {id}
+#   openspec-init <repo>    OpenSpec set up in a repository with no openspec/ yet (openspec init --tools none), only on
+#                           its base branch with nothing uncommitted, its branch never switched: {ok, repo, name, base};
+#                           what it makes is the person's to commit there
 #   azdospec <dir> <url>    the backlog /azdo:init keeps in a clone's git config, set to an Azure DevOps project
 #                           (https://dev.azure.com/<org>/<project>); only in a clone /azdo:init set up already
 # What cannot be read or done answers {"error": "...", "fix": "..."} and exits 0, so the dialog says why.
 # Usage: forge-start.sh info|repos|changes|indexed|index|index-start|unindex <dir>
 #        forge-start.sh register|setup <folder>
+#        forge-start.sh openspec-init <repo>
 #        forge-start.sh azdospec <dir> <url>
 set -euo pipefail
 
@@ -40,7 +47,7 @@ set -euo pipefail
 
 command="${1:-}"
 dir="${2:-}"
-case "$command" in info|repos|changes|indexed|index|index-start|unindex|register|setup|azdospec) ;; *) forge_die "usage: forge-start.sh info|repos|changes|indexed|index|index-start|unindex|register|setup|azdospec <dir> [url]" ;; esac
+case "$command" in info|repos|changes|indexed|index|index-start|unindex|register|setup|openspec-init|azdospec) ;; *) forge_die "usage: forge-start.sh info|repos|changes|indexed|index|index-start|unindex|register|setup|openspec-init|azdospec <dir> [url]" ;; esac
 [ -d "$dir" ] || forge_die "$dir is not a directory"
 
 fail() { jq -cn --arg error "$1" --arg fix "${2:-}" '{error: $error} + (if $fix == "" then {} else {fix: $fix} end)'; exit 0; }
@@ -56,6 +63,14 @@ openspec_json() { forge_openspec "$@" --json 2>/dev/null || true; }
 # Stops with how to get the OpenSpec CLI when this machine does not have it.
 needs_openspec() {
   forge_openspec --version >/dev/null 2>&1 || fail "the OpenSpec CLI is not installed" "/forgerdr:setup installs it"
+}
+
+# What changes answers where the openspec mode finds no openspec/: why, its fix, and the repositories it can be set up
+# in (openspec-init), a path a line, for Start work and /forgerdr:mode to offer.
+no_openspec() {
+  jq -cn --arg error "$1" --arg fix "$2" --arg repos "$3" \
+    '{error: $error, fix: $fix, repos: ($repos | split("\n") | map(select(. != "") | {name: (split("/") | last), path: .}))}'
+  exit 0
 }
 
 # A URL's percent-encoding undone, as an Azure DevOps project name with spaces comes in its URLs.
@@ -260,6 +275,37 @@ EOT
     [ -z "$made" ] || { jq -cn --arg id "$made" '{id: $id}'; exit 0; }
     IFS=$'\t' read -r message fix <<<"$(openspec_fail "$out")"
     fail "${message:-OpenSpec did not make a store in $folder}" "$fix" ;;
+  openspec-init)
+    needs_openspec
+    repo="$(git -C "$dir" rev-parse --show-toplevel 2>/dev/null)" || fail "$dir is no repository." "Init OpenSpec in the repository that keeps the specs."
+    name="$(basename "$repo")"
+    [ ! -e "$repo/openspec" ] || fail "$name has OpenSpec already." "Nothing to init: its changes are read from its openspec/."
+    base="$(forge_base_branch "$repo")"
+    branch="$(git -C "$repo" branch --show-current)"
+    if [ "$branch" != "$base" ]; then
+      # With no origin/develop and no origin/HEAD the base falls back to main, which may not be there.
+      git -C "$repo" show-ref --verify --quiet "refs/heads/$base" \
+        || git -C "$repo" show-ref --verify --quiet "refs/remotes/origin/$base" \
+        || if git -C "$repo" remote get-url origin >/dev/null 2>&1; then
+          fail "The base branch of $name is unknown." \
+            "Let git learn it from origin (git fetch origin, then git remote set-head origin --auto), then init it again."
+        else
+          fail "The base branch of $name is unknown." \
+            "Add its origin and let git learn the base from it (git remote add origin <url>, git fetch origin, then git remote set-head origin --auto), then init it again."
+        fi
+      fail "$name is on ${branch:-no branch}, not on its base branch $base." \
+        "Switch it yourself (git switch $base), then init it again: the specs start on the base branch."
+    fi
+    [ -z "$(git -C "$repo" status --porcelain)" ] || fail "$name has uncommitted changes." \
+      "Commit or stash them (git stash -u), then init it again, so openspec/ is a commit of its own."
+    # Its input closed: nobody could answer a question it asked from the app.
+    said="$(cd "$repo" && forge_openspec init --tools none </dev/null 2>&1)" || {
+      # It was not there before: a half-made one would pass for OpenSpec on every try after.
+      rm -rf "$repo/openspec"
+      fail "openspec init failed in $name$(printf '%s\n' "$said" | grep -v '^[[:space:]]*$' | tail -n 1 | sed 's/^/: /')"
+    }
+    jq -cn --arg repo "$repo" --arg name "$name" --arg base "$base" '{ok: true, repo: $repo, name: $name, base: $base}'
+    exit 0 ;;
 esac
 
 root="$(git -C "$dir" rev-parse --show-toplevel 2>/dev/null)" || root=""
@@ -312,17 +358,28 @@ EOT
     esac
     needs_openspec
     # A store's changes are read from wherever the forge is; a repository's own, in it. A parent folder of
-    # repositories has no OpenSpec of its own: the changes of each repository that has one, told by its name.
+    # repositories has no OpenSpec of its own: the changes of each repository that has one, told by its name. So is a
+    # repository without one whose mode is its parent folder's: the specs may live in a sibling.
+    folder=""
     places=()
-    if [ -n "$root" ] || [ ${#store[@]} -gt 0 ]; then
+    if [ ${#store[@]} -gt 0 ] || { [ -n "$root" ] && [ -d "$root/openspec" ]; }; then
       places=("${root:-$dir}")
     else
+      folder="$(real_dir "$dir")"
+      [ -z "$root" ] || folder="$(forge_workspace_root "$root")"
+      # A repository that is its own forge offers its main checkout, on the base branch where the specs start; a
+      # worktree whose main checkout has them already was branched before they were there.
+      if home="$(git -C "$folder" rev-parse --show-toplevel 2>/dev/null)"; then
+        [ ! -d "$home/openspec" ] || fail "$(basename "$home")'s openspec/ is not on this branch yet." \
+          "Once it is committed on $(forge_base_branch "$home"), bring it into this branch (rebase or merge)."
+        no_openspec "This repository has no OpenSpec yet." "Init it, or pick a store in Forge mode." "$home"
+      fi
+      repos="$(forge_detect_repos "$folder")"
       while IFS= read -r repo; do
         [ -z "$repo" ] || [ ! -d "$repo/openspec" ] || places+=("$repo")
-      done <<EOT
-$(forge_detect_repos "$(real_dir "$dir")")
-EOT
-      [ ${#places[@]} -gt 0 ] || fail "no repository of this folder has OpenSpec" "openspec init in the repository that keeps the specs, or pick a store in Forge mode"
+      done <<<"$repos"
+      [ ${#places[@]} -gt 0 ] || no_openspec "No repository of this folder has OpenSpec yet." \
+        "Init it in the repository that keeps the specs, or pick a store in Forge mode." "$repos"
     fi
     listed='[]'
     for place in "${places[@]}"; do
@@ -337,10 +394,10 @@ EOT
       }
       # Told by its repository only where several are read.
       of=""
-      [ -n "$root" ] || [ ${#store[@]} -gt 0 ] || of="$(basename "$place")"
-      listed="$(jq -c --argjson all "$listed" --arg repo "$of" \
+      [ -z "$folder" ] || of="$(basename "$place")"
+      listed="$(jq -c --argjson all "$listed" --arg repo "$of" --arg folder "$folder" \
         '$all + [.changes[] | {name, done: (.completedTasks // 0), total: (.totalTasks // 0), status: (.status // "")}
-          + (if $repo == "" then {} else {repo: $repo} end)]' <<<"$out")"
+          + (if $repo == "" then {} else {repo: $repo, folder: $folder} end)]' <<<"$out")"
     done
     printf '%s\n' "$listed" ;;
 esac

@@ -13,7 +13,7 @@ import {
   registerStore,
   setupStore,
 } from "../bridges/forge.js";
-import { KEY_BUTTON, keyButton } from "../kit/buttons.js";
+import { BUTTON_LABEL, KEY_BUTTON, keyButton } from "../kit/buttons.js";
 import { control } from "../kit/control.js";
 import {
   callout,
@@ -428,7 +428,9 @@ export const modeDialog = (cx) => {
                       control(
                         keyButton(
                           KEY_BUTTON.secondary,
-                          storeState.busy ? "Working…" : "Pick a folder…",
+                          storeState.busy
+                            ? BUTTON_LABEL.working
+                            : "Pick a folder…",
                         ),
                         "mode-store-pick",
                         (cx) => storeIn(cx, "pick"),

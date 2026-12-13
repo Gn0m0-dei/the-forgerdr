@@ -16,6 +16,9 @@ export const KEY_BUTTON = Object.freeze({
 
 /** @typedef {typeof KEY_BUTTON[keyof typeof KEY_BUTTON]} KeyButtonKind */
 
+// What a button says by what it means, where several dialogs say the same.
+export const BUTTON_LABEL = Object.freeze({ working: "Working…" });
+
 /**
  * @typedef {object} KeyButtonExtra
  * @property {string} [key] the key that also does it; a ghost button shows none

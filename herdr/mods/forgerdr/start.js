@@ -1,6 +1,7 @@
-// What the Start work dialog (roles/start.js) starts: a forge's work as its mode takes it (issues, work items, OpenSpec
-// changes, ideas), the pull requests to review, the checkout to audit, the preview of what each line starts, and the
-// sessions that start them, which run the forgerdr skills a human would type. Pure: Node tests it
+// What the Start work dialog (roles/start.js) starts: a forge's work as its mode takes it (issues and work items a
+// field each, OpenSpec changes, ideas), the pull requests to review, the checkout to audit, the preview of what each
+// item starts, and the sessions that start them, which run the forgerdr skills a human would type; and what it says of
+// OpenSpec in a forge: the notes of its read, and its init in each repository that has none. Pure: Node tests it
 // (test/herdr-mod.test.mjs).
 import { backlogOf, backlogParts, MODE, modeKind } from "./modes.js";
 
@@ -43,6 +44,7 @@ import { backlogOf, backlogParts, MODE, modeKind } from "./modes.js";
  * @property {string} label
  * @property {string} action
  * @property {string} [value] what the skill is given: a change's name, a URL or a checkout's folder
+ * @property {string} [folder] the parent folder a change was read from, where its work starts
  */
 
 /**
@@ -56,8 +58,9 @@ import { backlogOf, backlogParts, MODE, modeKind } from "./modes.js";
  */
 
 /**
- * A session to open, as a tab running its argv: in the space shown, in the main checkout (main) or where at says.
- * @typedef {{ name: string, argv: string[], main?: boolean, at?: Place }} Launch
+ * A session to open, as a tab running its argv: in the space shown, in its folder when one is given, in the main
+ * checkout (main) or where at says.
+ * @typedef {{ name: string, argv: string[], main?: boolean, at?: Place, folder?: string }} Launch
  */
 
 // forge-prompt.sh's command line: the modes Start work opens and the flags they take.
@@ -183,17 +186,20 @@ const reviewAction = (mine) =>
   `review · /forgerdr:review${mine === undefined ? "" : mine ? "-own" : "-other"}`;
 
 /**
- * The changes picked in an OpenSpec forge, each worked as the way says.
+ * The changes picked in an OpenSpec forge, each worked as the way says; from the parent folder they were read from,
+ * when they were.
  * @param {string[]} names
  * @param {Way} way
+ * @param {string} [folder]
  * @returns {PreviewRow[]}
  */
-export const changeRows = (names, way) =>
+export const changeRows = (names, way, folder) =>
   names.map((name) => ({
     action: workAction(way),
     kind: "change",
     label: name,
     value: name,
+    ...(folder === undefined ? {} : { folder }),
   }));
 
 // How many paths a note of what keeps OpenSpec from working names before it counts the rest.
@@ -221,10 +227,75 @@ export const openspecNoteLines = (notes, folder) =>
   });
 
 /**
+ * A repository OpenSpec can be set up in, as forge-start.sh changes names it in the openspec mode where there is none
+ * yet: each of a parent folder none of whose repositories has it, or the repository read alone.
+ * @typedef {{ name: string, path: string }} OpenspecRepo
+ */
+
+/**
+ * What forge-start.sh openspec-init answers once OpenSpec is set up in a repository: its folder, its name and the base
+ * branch it is on, where its new openspec/ is to be committed.
+ * @typedef {{ ok: boolean, repo: string, name: string, base: string }} OpenspecInit
+ */
+
+/**
+ * @param {unknown} value
+ * @returns {value is OpenspecRepo}
+ */
+const isOpenspecRepo = (value) =>
+  value !== null &&
+  typeof value === "object" &&
+  "name" in value &&
+  typeof value.name === "string" &&
+  "path" in value &&
+  typeof value.path === "string";
+
+/**
+ * The repositories a failure of forge-start.sh changes offers to set OpenSpec up in; none when it names none.
+ * @param {unknown} repos the failure's
+ * @returns {OpenspecRepo[]}
+ */
+export const openspecRepos = (repos) =>
+  Array.isArray(repos) ? repos.filter(isOpenspecRepo) : [];
+
+/** @typedef {import("./bridges/forge.js").Loaded<OpenspecInit>} InitResult */
+
+/** @typedef {{ [S in InitResult["state"]]: Extract<InitResult, { state: S }> }} InitResultOf */
+
+/**
+ * What Start work says of an init of OpenSpec by how it stands: where it is set up and where to commit it, or why it
+ * was not, with its fix; nothing while it runs.
+ * @type {{ [S in InitResult["state"]]: (result: InitResultOf[S]) => string }}
+ */
+const INIT_LINE = Object.freeze({
+  error: ({ error, fix }) => [error, fix].filter(Boolean).join(" "),
+  loading: () => "",
+  ready: ({ value }) =>
+    `OpenSpec is set up in ${value.name}: commit its new openspec/ on ${value.base}.`,
+});
+
+/**
+ * What Start work says once OpenSpec was set up in a repository, or why it was not.
+ * @template {InitResult["state"]} S
+ * @param {InitResultOf[S] & { state: S }} result
+ */
+export const openspecInitLine = (result) => INIT_LINE[result.state](result);
+
+// How much of a repository's name its init button shows before it cuts the rest short.
+const INIT_NAME = 24;
+
+/**
+ * The label of the button that sets OpenSpec up in a repository, a long name cut short.
+ * @param {string} name
+ */
+export const openspecInitLabel = (name) =>
+  `Init OpenSpec in ${name.length > INIT_NAME ? `${name.slice(0, INIT_NAME - 1).toWellFormed()}…` : name}`;
+
+/**
  * The lines of a text, trimmed, without the empty ones.
  * @param {string} text
  */
-const linesOf = (text) =>
+export const linesOf = (text) =>
   text
     .split("\n")
     .map((line) => line.trim())
@@ -248,7 +319,7 @@ export const itemsOf = (text) =>
 
 /**
  * A field's text after a change, as fields that take one item each: the first item stays, the others go a field each
- * after it, in order, and a separator after an item opens an empty one, as Enter does.
+ * after it, in order (fieldsAfter), and a separator after an item opens an empty one, as Enter does.
  * @param {string} text
  * @returns {FieldSplit}
  */
@@ -259,6 +330,22 @@ export const splitField = (text) => {
     stays,
   };
 };
+
+/**
+ * A list of fields with new ones right after one of them, in order: where the fields a field opens go, by a separator
+ * typed or pasted in it or by Enter, so a middle field's keep their place.
+ * @template {{ id: number }} F
+ * @param {F[]} fields
+ * @param {number} after the id of the field that opens them
+ * @param {F[]} added
+ * @returns {F[]}
+ */
+export const fieldsAfter = (fields, after, added) =>
+  fields.toSpliced(
+    fields.findIndex((field) => field.id === after) + 1,
+    0,
+    ...added,
+  );
 
 /**
  * What a list of fields gives the preview, as one field gave it: its items, a line each, the empty fields left out.
@@ -430,8 +517,9 @@ const promptLaunch = (prompt, mode, mod, args) => ({
 
 /**
  * What starts the preview's rows: one session that works the changes and items (as /forgerdr:worktree or
- * /forgerdr:workitem would be typed), and one prompt tab that opens a review per pull request, as the review key does,
- * each in a tab of its own with its view in the copy of the mod given.
+ * /forgerdr:workitem would be typed), from the parent folder changes read from one were read from, and one prompt tab
+ * that opens a review per pull request, as the review key does, each in a tab of its own with its view in the copy of
+ * the mod given.
  * @param {PreviewRow[]} rows
  * @param {Way} way
  * @param {string} prompt forge-prompt.sh, which runs the reviews and closes its tab
@@ -440,12 +528,17 @@ const promptLaunch = (prompt, mode, mod, args) => ({
  */
 export const startLaunches = (rows, way, prompt, mod) => {
   const given = (/** @type {PreviewRow} */ row) => row.value ?? "";
-  const work = rows
-    .filter((row) => row.kind === "change" || row.kind === "item")
-    .map(given);
+  const work = rows.filter(
+    (row) => row.kind === "change" || row.kind === "item",
+  );
   const prs = rows.filter((row) => row.kind === "pr").map(given);
   return [
-    ...(work.length === 0 ? [] : [workLaunch(work, way)]),
+    ...[...Map.groupBy(work, (row) => row.folder ?? "").entries()].map(
+      ([folder, group]) => ({
+        ...workLaunch(group.map(given), way),
+        ...(folder === "" ? {} : { folder }),
+      }),
+    ),
     ...(prs.length === 0
       ? []
       : [promptLaunch(prompt, PROMPT_LINE.mode.review, mod, prs)]),
@@ -453,14 +546,16 @@ export const startLaunches = (rows, way, prompt, mod) => {
 };
 
 /**
- * Where a launch's tab opens: where it says, else in the main checkout for a main launch, else in the space shown.
+ * Where a launch's tab opens: where it says, else in the main checkout for a main launch, else in the space shown, in
+ * its folder when it has one.
  * @param {Launch} launch
  * @param {Place} shown
  * @param {Place} main
  * @returns {Place}
  */
 export const launchPlace = (launch, shown, main) =>
-  launch.at ?? (launch.main ? main : shown);
+  launch.at ??
+  (launch.main ? main : { ...shown, folder: launch.folder ?? shown.folder });
 
 /**
  * A forge's checkouts, in its spaces' order, each on its branch as git last told it, else as the app knows it, where

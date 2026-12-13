@@ -18,12 +18,17 @@ import {
 } from "gpui-base";
 import { div } from "gpui-kit";
 import { checking, closeOverlay, openOverlay, props, run } from "herdr";
-import { PROMPT, readChanges, readForge } from "../bridges/forge.js";
+import {
+  initOpenspec,
+  PROMPT,
+  readChanges,
+  readForge,
+} from "../bridges/forge.js";
 import { readSpacesGit } from "../bridges/git.js";
 import { placeOf } from "../bridges/places.js";
 import { mainCheckoutOf } from "../forges.js";
 import { counted } from "../format.js";
-import { KEY_BUTTON, keyButton } from "../kit/buttons.js";
+import { BUTTON_LABEL, KEY_BUTTON, keyButton } from "../kit/buttons.js";
 import { tag } from "../kit/chips.js";
 import { control } from "../kit/control.js";
 import {
@@ -38,17 +43,20 @@ import {
 } from "../kit/forms.js";
 import { ICON, icon } from "../kit/sprites.js";
 import { fill, text, wrapped } from "../kit/text.js";
-import { BRAND, tokens } from "../kit/tokens.js";
+import { BRAND, DIM, tokens } from "../kit/tokens.js";
 import { MODE, modeKind, modeLabel } from "../modes.js";
 import { MOD } from "../name.js";
 import {
   changeRows,
   checkoutName,
   checkoutsOf,
+  fieldsAfter,
   fieldsText,
   ideaLaunches,
-  itemsOf,
   launchPlace,
+  linesOf,
+  openspecInitLabel,
+  openspecInitLine,
   openspecNoteLines,
   pickedCheckout,
   reviewRows,
@@ -63,11 +71,14 @@ import { openMode } from "./mode.js";
 /** @typedef {import("gpui-kit").AsyncContext} AsyncContext */
 /** @typedef {import("gpui-kit").Context} Context */
 /** @typedef {import("gpui-kit").NativeElement} NativeElement */
+/** @typedef {import("gpui-kit").Task} Task */
 /** @typedef {import("../bridges/forge.js").Change} Change */
 /** @typedef {import("../bridges/forge.js").ForgeInfo} ForgeInfo */
 /** @typedef {import("../modes.js").ModeKind} ModeKind */
 /** @typedef {import("../start.js").Checkout} Checkout */
 /** @typedef {import("../start.js").Launch} Launch */
+/** @typedef {import("../start.js").OpenspecInit} OpenspecInit */
+/** @typedef {import("../start.js").OpenspecRepo} OpenspecRepo */
 /** @typedef {import("../start.js").PreviewRow} PreviewRow */
 /** @typedef {import("../start.js").Way} Way */
 /** @typedef {import("./role.js").Role} Role */
@@ -82,6 +93,11 @@ import { openMode } from "./mode.js";
  * @property {string} mainFolder its main checkout's folder, "" when not known
  * @property {string | null} machine
  * @property {Checkout[]} checkouts its checkouts on this computer, its main one first, as the sidebar lists them
+ */
+
+/**
+ * The last init of OpenSpec the dialog ran: in a repository, by its name, and how it went.
+ * @typedef {{ repo: string, result: import("../bridges/forge.js").Loaded<OpenspecInit> }} InitRun
  */
 
 /** @type {() => (Partial<StartTarget> & { overlay?: string }) | null} */
@@ -150,8 +166,8 @@ const focusEnd = (state) => {
 };
 
 /**
- * Fields that take one item each, one at least: items pasted or typed after the first go a field each (splitField),
- * Enter adds the next, ⌘↵ starts the work.
+ * Fields that take one item each, one at least: items pasted or typed after the first go a field each right after it
+ * (splitField), Enter adds the next there, ⌘↵ starts the work.
  * @param {string} key what its elements' ids start with
  * @param {string} placeholder
  * @param {() => void} onStart
@@ -161,8 +177,8 @@ const fieldList = (key, placeholder, onStart) => {
   let fields = [];
   let next = 0;
 
-  /** A field for one more item, last. @param {string} [value] */
-  const add = (value = "") => {
+  /** A field for an item, not listed yet. @param {string} value @returns {Field} */
+  const field = (value) => {
     const id = next;
     next += 1;
     const state = InputState.new({ placeholder, value });
@@ -171,7 +187,7 @@ const fieldList = (key, placeholder, onStart) => {
       const { follow, stays } = splitField(text);
       if (stays !== text) {
         state.set_value(stays);
-        const last = follow.map((one) => add(one)).at(-1);
+        const last = addAfter(id, follow);
         if (last !== undefined) focusEnd(last);
       }
       cx.notify();
@@ -179,12 +195,29 @@ const fieldList = (key, placeholder, onStart) => {
     state.on("submit", (event, cx) => {
       if (event.secondary) onStart();
       else {
-        add().focus();
+        addAfter(id, [""])?.focus();
         cx.notify();
       }
     });
-    fields = [...fields, { id, state }];
-    return state;
+    return { id, state };
+  };
+
+  /**
+   * Fields for more items, right after a field (fieldsAfter); the last one's state.
+   * @param {number} after the field's id
+   * @param {string[]} values
+   */
+  const addAfter = (after, values) => {
+    const made = values.map((value) => field(value));
+    fields = fieldsAfter(fields, after, made);
+    return made.at(-1)?.state;
+  };
+
+  /** A field for one more item, last. @param {string} [value] */
+  const add = (value = "") => {
+    const made = field(value);
+    fields = [...fields, made];
+    return made.state;
   };
   add();
 
@@ -204,9 +237,12 @@ const fieldList = (key, placeholder, onStart) => {
     release: () => {
       for (const one of fields) one.state.release();
     },
-    /** Items given before the list showed: the first in its first field, the others a field each. @param {string[]} items */
-    seed: (items) => {
-      const [first = "", ...more] = items;
+    /**
+     * What was written before the list showed, a line each: the first in its first field, the others a field each.
+     * @param {string[]} lines
+     */
+    seed: (lines) => {
+      const [first = "", ...more] = lines;
       fields.at(0)?.state.set_value(first);
       for (const one of more) add(one);
     },
@@ -262,6 +298,10 @@ export const start = (cx) => {
   let info = { state: "loading" };
   /** @type {import("../bridges/forge.js").Loaded<Change[]>} */
   let changes = { state: "loading" };
+  /** @type {InitRun | null} */
+  let init = null;
+  /** @type {Task | null} */
+  let initTask = null;
   /** @type {Tab} */
   let tab = TAB.work;
   /** @type {Way} */
@@ -312,14 +352,35 @@ export const start = (cx) => {
           info = await readForge(target.dir);
           // Ideas are worked where they are said; items each in a worktree of their own.
           if (kind() === MODE.chat) way = { ...way, where: "here" };
-          // What was written while the forge was read went into the box chat shows meanwhile.
+          // What was written while the forge was read went into the box chat shows meanwhile: a line a field, whole.
           if (ITEM_MODES.has(kind()))
-            workItems.seed(itemsOf(ideasNow().join("\n")));
+            workItems.seed(ideasNow().flatMap(linesOf));
           cx.notify();
           if (kind() !== MODE.openspec) return;
           changes = await readChanges(target.dir);
           cx.notify();
         });
+
+  /**
+   * Sets OpenSpec up in a repository of the forge, one at a time, then reads the changes again.
+   * @param {Context} cx
+   * @param {OpenspecRepo} repo
+   */
+  const initIn = (cx, repo) => {
+    if (init?.result.state === "loading") return;
+    init = { repo: repo.name, result: { state: "loading" } };
+    cx.notify();
+    initTask = cx.spawn(async (cx) => {
+      const result = await initOpenspec(repo.path);
+      init = { repo: repo.name, result };
+      if (result.state === "ready") {
+        changes = { state: "loading" };
+        cx.notify();
+        changes = await readChanges(target.dir);
+      }
+      cx.notify();
+    });
+  };
 
   // Where work starts, and where spec sessions start.
   const checkout = () =>
@@ -351,12 +412,21 @@ export const start = (cx) => {
       (idea) => idea.trim() !== "",
     );
 
+  // The parent folder the changes were read from, where their work starts: the skills find the repository of each.
+  const changesFolder = () =>
+    changes.state === "ready"
+      ? changes.value.find((one) => one.folder !== undefined)?.folder
+      : undefined;
+
   // What the work tab starts: rows for the preview, and ideas.
   const workNow = () => {
     const mode = kind();
     if (mode === MODE.chat) return { ideas: ideasNow(), rows: [] };
     if (mode === MODE.openspec)
-      return { ideas: ideasNow(), rows: changeRows([...picked], way) };
+      return {
+        ideas: ideasNow(),
+        rows: changeRows([...picked], way, changesFolder()),
+      };
     return {
       ideas: [],
       rows:
@@ -714,9 +784,12 @@ export const start = (cx) => {
         return div()
           .p(10)
           .child(text("Reading…", "ui", 12, k.muted));
-      if (changes.state === "error")
-        return div()
+      if (changes.state === "error") {
+        const repos = changes.repos ?? [];
+        const running = init?.result.state === "loading" ? init.repo : "";
+        return v_flex()
           .p(10)
+          .gap(8)
           .child(
             wrapped(
               [changes.error, changes.fix].filter(Boolean).join(" "),
@@ -724,7 +797,37 @@ export const start = (cx) => {
               12,
               k.needs,
             ),
+          )
+          .when(repos.length > 0, (el) =>
+            el.child(
+              v_flex()
+                .id("start-openspec-init")
+                .max_h(110)
+                .overflow_y_scrollbar()
+                .child(
+                  h_flex()
+                    .flex_wrap()
+                    .gap(6)
+                    .children(
+                      repos.map((repo) =>
+                        control(
+                          keyButton(
+                            KEY_BUTTON.secondary,
+                            running === repo.name
+                              ? BUTTON_LABEL.working
+                              : openspecInitLabel(repo.name),
+                          ).opacity(
+                            running === "" || running === repo.name ? 1 : DIM,
+                          ),
+                          `start-openspec-init-${repo.name}`,
+                          (cx) => initIn(cx, repo),
+                        ),
+                      ),
+                    ),
+                ),
+            ),
           );
+      }
       if (changes.value.length === 0)
         return div()
           .p(10)
@@ -801,45 +904,65 @@ export const start = (cx) => {
                 info.value.root || info.value.dir,
               )
             : [];
+        const initLine = init === null ? "" : openspecInitLine(init.result);
+        // The column scrolls as a whole once what it holds passes the body's height; its content keeps its own height,
+        // so the lists in it with a scroll of their own are not squeezed instead.
         return h_flex()
           .size_full()
           .items_start()
           .gap(18)
           .child(
             v_flex()
+              .id("start-openspec-work")
               .flex_1()
               .min_w(0)
-              .gap(8)
+              .h_full()
+              .overflow_y_scrollbar()
               .child(
                 v_flex()
-                  .border(2)
-                  .border_color(k.line)
+                  .flex_none()
+                  .gap(8)
                   .child(
-                    div()
-                      .px(10)
-                      .py(6)
-                      .border_b(1)
+                    v_flex()
+                      .border(2)
                       .border_color(k.line)
-                      .child(fieldLabel("Changes")),
+                      .child(
+                        div()
+                          .px(10)
+                          .py(6)
+                          .border_b(1)
+                          .border_color(k.line)
+                          .child(fieldLabel("Changes")),
+                      )
+                      .child(changeList()),
                   )
-                  .child(changeList()),
-              )
-              .when(notes.length > 0, (el) =>
-                el.child(
-                  v_flex()
-                    .id("start-openspec-notes")
-                    .max_h(72)
-                    .overflow_y_scrollbar()
-                    .gap(4)
-                    .children(
-                      notes.map((note) => wrapped(note, "ui", 11, k.muted)),
+                  .when(Boolean(initLine), (el) =>
+                    el.child(
+                      wrapped(
+                        initLine,
+                        "ui",
+                        12,
+                        init?.result.state === "error" ? k.needs : k.fg,
+                      ),
                     ),
-                ),
-              )
-              .child(wayRow())
-              .child(fieldLabel(shape.ask))
-              .child(textBox(work, 60))
-              .child(queue()),
+                  )
+                  .when(notes.length > 0, (el) =>
+                    el.child(
+                      v_flex()
+                        .id("start-openspec-notes")
+                        .max_h(72)
+                        .overflow_y_scrollbar()
+                        .gap(4)
+                        .children(
+                          notes.map((note) => wrapped(note, "ui", 11, k.muted)),
+                        ),
+                    ),
+                  )
+                  .child(wayRow())
+                  .child(fieldLabel(shape.ask))
+                  .child(textBox(work, 60))
+                  .child(queue()),
+              ),
           )
           .child(preview());
       }
@@ -1130,6 +1253,7 @@ export const start = (cx) => {
   return {
     close: () => {
       loading?.cancel();
+      initTask?.cancel();
       work.release();
       item.release();
       workItems.release();

@@ -37,6 +37,9 @@ export const motionOn = () => shared(MOTION_KEY) !== false;
 /** @type {Color} */
 export const NONE = "#00000000";
 
+// How faint a control draws while it cannot be used: a button waiting on work, one with nothing to act on yet.
+export const DIM = 0.45;
+
 export const TONE = Object.freeze({
   done: "done",
   failed: "failed",
