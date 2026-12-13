@@ -1,8 +1,9 @@
 // The review views' pieces (designs 06, 06b, 06c): the severity of a finding and its row to pick, its explanation, a
 // comment's draft, a thread of the user's own pull request with what to do about it, the checks before the stamp, and a
 // round's diff: a file's header, a hunk's, a line, the comments under it and the strip of rounds. The security view
-// (design 06d, kit/security.js) lists its findings with the same heads, rows and lines. Plain values in, an element
-// out; the roles make them controls and hand them their fields.
+// (design 06d, kit/security.js) lists its findings with the same heads, rows and lines, and the Changes and Git panels
+// draw their diffs with the same file headers, hunk heads and lines. Plain values in, an element out; the roles make
+// them controls and hand them their fields.
 import { h_flex, v_flex } from "gpui-base";
 import { div } from "gpui-kit";
 import { CODE, codeWindow, windowRuns } from "../round.js";
@@ -748,7 +749,6 @@ const SIGN = { add: "+", ctx: " ", del: "-" };
  *   kind's colour; without them the code is drawn in the text's colour
  */
 
-// The room the + takes before a line's numbers.
 const PLUS_WIDTH = CODE.plus;
 
 /**

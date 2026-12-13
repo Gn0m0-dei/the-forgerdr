@@ -71,9 +71,6 @@ export const splitControls = () => {
  * @property {NativeElement} [index] how its indexing stands (indexLine), between its name and its mood
  */
 
-// How a forge's indexing reads under its gnome's name, by how it stands: its icon, its words, its colour and what
-// moves. Not indexed, and an indexing that failed, say what a click does beside a warning that fades out and back;
-// indexing counts its dots; indexed is quiet.
 const INDEX_LOOK = Object.freeze(
   /** @satisfies {Record<string, { blink: boolean, glyph: import("./sprites.js").IconName, tone: Tone, words: string[] }>} */ ({
     failed: {

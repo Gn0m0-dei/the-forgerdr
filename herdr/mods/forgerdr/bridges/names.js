@@ -1,5 +1,5 @@
 // The names the human gave the forges' gnomes, by forge key, in shared state: every copy shows them at once and they
-// last across restarts. The rename dialog (roles/rename.js) is the only writer.
+// last across restarts. The gnome dialog (roles/gnome.js) is the only writer.
 import { setShared, shared } from "herdr";
 
 const NAMES_KEY = "forgerdr.names";
