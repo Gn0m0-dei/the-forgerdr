@@ -48,6 +48,14 @@ export const keyCaps = (binding) =>
     .map((part) => MODIFIER[part] ?? KEY_NAME[part] ?? part.toUpperCase());
 
 /**
+ * A key with the system's primary key (input.js primaryHeld), as a keycap reads: ⌘↵ on macOS, Ctrl+↵ on the others.
+ * @param {import("./input.js").Platform} platform
+ * @param {string} key
+ */
+export const primaryKeys = (platform, key) =>
+  platform === "macos" ? `${MODIFIER.cmd}${key}` : `Ctrl+${key}`;
+
+/**
  * A key binding as keys.json writes it, as a keycap reads: cmd-shift-p is ⌘⇧P.
  * @param {string} binding
  */

@@ -15,7 +15,8 @@
 #                    "\ forgerdr: not shown: <path>", and hides no other.
 #   own <folder>     makes the folder the panel keeps its comments in, the user's alone (700) even when it was there
 #                    before: they hold lines of code. It takes away the hunk files there (hunk-*) a day old: the panel
-#                    hands a hunk to forge-git.sh discard-hunk in one and removes it after, unless the app stopped first.
+#                    hands a hunk to forge-git.sh discard-hunk, or the lines chosen to discard-lines, in one and removes
+#                    it after, unless the app stopped first.
 # shellcheck source-path=SCRIPTDIR/..
 set -euo pipefail
 

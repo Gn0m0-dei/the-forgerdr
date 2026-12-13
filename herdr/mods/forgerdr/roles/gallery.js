@@ -715,6 +715,40 @@ const reviewPieces = () =>
             }),
           ),
       )
+      // Two lines chosen to discard, the first with its + and its discard button showing, as under a comment.
+      .child(
+        div()
+          .h(20)
+          .child(
+            diffLine({
+              chosen: true,
+              drop: { id: "gallery-drop-del", words: "Discard 2 lines" },
+              drops: true,
+              held: true,
+              kind: "del",
+              new: null,
+              old: 13,
+              plus: "gallery-plus-del",
+              text: "    expired: Vec<GateId>,",
+            }),
+          ),
+      )
+      .child(
+        div()
+          .h(20)
+          .child(
+            diffLine({
+              chosen: true,
+              drop: { id: "gallery-drop-add", words: "Discard 2 lines" },
+              drops: true,
+              kind: "add",
+              new: 13,
+              old: null,
+              plus: "gallery-plus-add",
+              text: "    expired: HashSet<GateId>,",
+            }),
+          ),
+      )
       .child(
         commentBlock({
           actions: [text("Resolve", "ui", 12, tokens().fg)],

@@ -2,12 +2,14 @@
 // the human writes on its lines, which stay until they are sent, the AI sessions of the forge they can go to, and the
 // one prompt that takes them all there: each comment's file by its whole path, its line, its code and what the human
 // says. Nothing reads meaning into a comment: it is the human's own words for the session that gets them. And what a
-// right click throws away, a file's changes or one hunk, and what the question before it says.
+// right click throws away, a file's changes or one hunk, the lines chosen in a file and what the question before it
+// says.
 // Pure: Node tests it (test/herdr-changes.test.mjs).
 import { forgeTree, groupForges } from "./forges.js";
 import { FORGE_LABEL, parentOf } from "./lanes.js";
 import {
   anchorComments,
+  CODE,
   capPieces,
   diffPieces,
   FILE_STATUS,
@@ -542,12 +544,46 @@ export const shownForge = (spaces, git, folders) => {
 /** @typedef {import("./ide.js").IdeOn} IdeOn */
 
 /**
- * What a right click on a row of a checkout's diff throws away: all of a file's changes, or one hunk of them.
- * @typedef {object} Discard
- * @property {string} top the file's checkout: a submodule's own for a file in it
- * @property {DiffFile} file
- * @property {Hunk | null} hunk the one hunk; null for all of the file
+ * A changed line of a hunk, by its place in it.
+ * @typedef {{ hunk: Hunk, at: number }} HunkLine
  */
+
+// What a discard throws away: all of a file's changes, one hunk of them, or lines chosen in it.
+export const DISCARD_KIND = Object.freeze({
+  file: "file",
+  hunk: "hunk",
+  lines: "lines",
+});
+
+/** @typedef {typeof DISCARD_KIND[keyof typeof DISCARD_KIND]} DiscardKind */
+
+/**
+ * What a discard of each kind holds besides its file: a hunk's, the hunk; lines', the lines, in the file's order.
+ * @typedef {{ file: Record<never, never>, hunk: { hunk: Hunk }, lines: { lines: HunkLine[] } }} DiscardParts
+ */
+
+/**
+ * What a right click on a row of a checkout's diff, or a line's discard button, throws away, in the file's checkout:
+ * a submodule's own for a file in it.
+ * @template {DiscardKind} [K=DiscardKind]
+ * @typedef {{ [P in K]: { kind: P, top: string, file: DiffFile } & DiscardParts[P] }[K]} Discard
+ */
+
+/**
+ * What a table says or does for each kind of discard.
+ * @template R
+ * @typedef {{ [K in DiscardKind]: (discard: Discard<K>) => R }} ByDiscard
+ */
+
+/**
+ * What a table says or does for a discard, by its kind.
+ * @template {DiscardKind} K
+ * @template R
+ * @param {ByDiscard<R>} table
+ * @param {Discard<K>} discard
+ * @returns {R}
+ */
+export const byDiscard = (table, discard) => table[discard.kind](discard);
 
 // The rows' heights in pixels: the list draws only the rows on screen, so it is told every row's height.
 export const ROW_HEIGHT = Object.freeze({
@@ -654,7 +690,7 @@ const noteRow = (key, words, failed = false) => ({
 
 /** @param {string} top @param {DiffFile} file @returns {Discard | null} */
 const fileDiscard = (top, file) =>
-  file.gitlink ? null : { file, hunk: null, top };
+  file.gitlink ? null : { file, kind: DISCARD_KIND.file, top };
 
 /**
  * What a right click on a hunk's head or on one of its lines throws away: that hunk. Nothing for a submodule's entry,
@@ -668,7 +704,9 @@ const fileDiscard = (top, file) =>
  */
 const hunkDiscard = (top, file, hunk, { files, cut }) => {
   const cutShort = cut && file === files.at(-1) && hunk === file.hunks.at(-1);
-  return file.gitlink || cutShort ? null : { file, hunk, top };
+  return file.gitlink || cutShort
+    ? null
+    : { file, hunk, kind: DISCARD_KIND.hunk, top };
 };
 
 /**
@@ -855,13 +893,15 @@ export const panelRows = (view) => {
 // What a row offers at its right end, in pixels: a comment's ✕, in its head; a checkout's two tools, − last, after a
 // little room; a file's IDE button, after its head's border and padding (kit/review.js fileHeader), centred in the head
 // under the room above it; the buttons of the field a comment is written in (the ✕ that leaves it, Discard, Save), in
-// its head. A head's tool is as tall as `tool`.
+// its head. A head's tool is as tall as `tool`. And at a line's start, right after its +, its discard button (round.js
+// CODE).
 // A row of the list takes one click, so what was pressed is told by where the press landed.
 export const ZONE = Object.freeze({
   cancel: 32,
   commentClose: 44,
   commentHead: 32,
   discard: 84,
+  drop: CODE.drop,
   editorHead: 46,
   editorPad: 8,
   fileTop: 4,
@@ -877,8 +917,10 @@ export const ROW_PART = Object.freeze({
   body: "body",
   close: "close",
   discard: "discard",
+  drop: "drop",
   fold: "fold",
   ide: "ide",
+  numbers: "numbers",
   save: "save",
   unfold: "unfold",
 });
@@ -894,13 +936,24 @@ export const opensInIde = (file) =>
   file.status !== FILE_STATUS.deleted && !file.binary && !file.gitlink;
 
 /**
- * The part of a row a press landed on.
+ * The part of a row a press landed on: on a line, right after the + a comment starts with, its discard button, when its
+ * lines can go (choosable), then its numbers, which choose lines.
  * @param {PanelRow} row
  * @param {number} fromEnd how far from the row's right end
  * @param {number} down how far from the row's top
+ * @param {number} [fromStart] how far from the row's left end
  * @returns {RowPart}
  */
-export const rowPart = (row, fromEnd, down) => {
+export const rowPart = (row, fromEnd, down, fromStart = -1) => {
+  if (row.kind === "line") {
+    const along = fromStart - CODE.plus;
+    if (along >= 0 && along < ZONE.drop)
+      return choosable(row) ? ROW_PART.drop : ROW_PART.body;
+    const numbers = along - ZONE.drop;
+    return numbers >= 0 && numbers < 2 * CODE.number
+      ? ROW_PART.numbers
+      : ROW_PART.body;
+  }
   if (row.kind === "comment")
     return fromEnd >= 0 &&
       fromEnd < ZONE.commentClose &&
@@ -987,27 +1040,264 @@ export const diffLineText = (line) => `${LINE_PREFIX[line.kind]}${line.text}`;
 export const hunkFile = ({ header, lines }) =>
   `${[header, ...lines.map(diffLineText)].join("\n")}\n`;
 
+/** @typedef {Extract<PanelRow, { kind: "line" }>} LineRow */
+
+/**
+ * The lines chosen to discard, all in one file: as a list of files does, a press chooses one alone, Shift a range from
+ * the anchor, the last line pressed without it, and the primary key takes one in or out; a plain press on a line's
+ * code lets them go and moves the anchor there.
+ * @typedef {object} LineChoice
+ * @property {string} top
+ * @property {string} path
+ * @property {string} anchor the line a range starts from, by lineKey
+ * @property {ReadonlySet<string>} keys the lines chosen, by lineKey
+ * @property {string} seen the file's lines as they were shown, which a read must leave as they are (carryChoice)
+ */
+
+// How a press chooses lines: one alone, a range from the anchor, one in or out of those chosen, or none, the anchor
+// moved to it.
+export const LINE_PICK = Object.freeze({
+  only: "only",
+  range: "range",
+  start: "start",
+  toggle: "toggle",
+});
+
+/** @typedef {typeof LINE_PICK[keyof typeof LINE_PICK]} LinePick */
+
+/**
+ * A line of a hunk, by what names it across reads of its diff: its hunk's @@ line, its place in it and its text.
+ * @param {Hunk} hunk
+ * @param {number} at
+ */
+export const lineKey = (hunk, at) => {
+  const line = hunk.lines[at];
+  return `${hunk.header}\n${at}\n${line === undefined ? "" : diffLineText(line)}`;
+};
+
+/** @param {LineRow} row */
+const keyOfRow = (row) => lineKey(row.hunk, row.at);
+
+/**
+ * Whether a line can be chosen to discard: a changed one, of a hunk that can go, in a file whose lines forge-git.sh
+ * takes back (a deleted one it refuses).
+ * @param {LineRow} row
+ */
+export const choosable = (row) =>
+  row.line.kind !== LINE_KIND.ctx &&
+  row.discard !== null &&
+  row.discard.file.status !== FILE_STATUS.deleted;
+
+/** @param {LineRow[]} rows the list's line rows @param {string} top @param {string} path */
+const linesOf = (rows, top, path) =>
+  rows.filter((row) => row.top === top && row.path === path);
+
+/** @param {LineRow[]} rows a file's */
+const seenOf = (rows) => rows.map(keyOfRow).join("\n\n");
+
+/**
+ * The lines chosen once a press chose one: alone, the range from the anchor to it, or in or out of those chosen. A
+ * line of another file starts over there; a line that cannot go is never chosen, but a press on it moves the anchor.
+ * @param {LineChoice | null} choice
+ * @param {LineRow} row the line pressed
+ * @param {LinePick} pick
+ * @param {LineRow[]} rows the list's line rows
+ * @returns {LineChoice}
+ */
+export const chooseLine = (choice, row, pick, rows) => {
+  const file = linesOf(rows, row.top, row.path);
+  const key = keyOfRow(row);
+  const here =
+    choice !== null && choice.top === row.top && choice.path === row.path
+      ? choice
+      : null;
+  const made = (/** @type {Iterable<string>} */ keys, anchor = key) => ({
+    anchor,
+    keys: new Set(keys),
+    path: row.path,
+    seen: seenOf(file),
+    top: row.top,
+  });
+  const from =
+    here === null ? -1 : file.findIndex((one) => keyOfRow(one) === here.anchor);
+  if (pick === LINE_PICK.range && here !== null && from !== -1) {
+    const to = file.indexOf(row);
+    return made(
+      file
+        .slice(Math.min(from, to), Math.max(from, to) + 1)
+        .filter(choosable)
+        .map(keyOfRow),
+      here.anchor,
+    );
+  }
+  if (pick === LINE_PICK.toggle && here !== null) {
+    const keys = new Set(here.keys);
+    if (keys.has(key)) keys.delete(key);
+    else if (choosable(row)) keys.add(key);
+    return made(keys);
+  }
+  return made(pick !== LINE_PICK.start && choosable(row) ? [key] : []);
+};
+
+/**
+ * The lines chosen once the diff is read again: none once their file shows anything else.
+ * @param {LineChoice | null} choice
+ * @param {LineRow[]} rows the list's line rows
+ * @returns {LineChoice | null}
+ */
+export const carryChoice = (choice, rows) =>
+  choice !== null &&
+  seenOf(linesOf(rows, choice.top, choice.path)) === choice.seen
+    ? choice
+    : null;
+
+/** Whether a line is one of those chosen. @param {LineChoice | null} choice @param {LineRow} row */
+export const isChosen = (choice, row) =>
+  choice !== null &&
+  choice.top === row.top &&
+  choice.path === row.path &&
+  choice.keys.has(keyOfRow(row));
+
+/**
+ * What a line's discard throws away: the lines chosen when it is one of them, else itself; nothing on a line that
+ * cannot go.
+ * @param {LineRow} row
+ * @param {LineChoice | null} choice
+ * @param {LineRow[]} rows the list's line rows
+ * @returns {Discard<"lines"> | null}
+ */
+export const lineDiscard = (row, choice, rows) => {
+  if (!choosable(row) || row.discard === null) return null;
+  const taken = isChosen(choice, row)
+    ? linesOf(rows, row.top, row.path).filter((one) => isChosen(choice, one))
+    : [row];
+  return {
+    file: row.discard.file,
+    kind: DISCARD_KIND.lines,
+    lines: taken.map(({ at, hunk }) => ({ at, hunk })),
+    top: row.top,
+  };
+};
+
+/**
+ * What a line's discard button says under the pointer: how many lines it throws away (lineDiscard).
+ * @param {LineRow} row
+ * @param {LineChoice | null} choice
+ */
+export const dropWords = (row, choice) => {
+  const count = isChosen(choice, row) ? (choice?.keys.size ?? 1) : 1;
+  return count === 1 ? "Discard line" : `Discard ${count} lines`;
+};
+
+/**
+ * The lines as bin/forge-git.sh discard-lines takes them: each hunk one is in, as hunkFile writes it, every line after
+ * its @@ line marked first with * when it is chosen and a space when it is not.
+ * @param {Discard<"lines">} discard
+ */
+export const linesFile = ({ lines }) => {
+  /** @type {Map<Hunk, Set<number>>} */
+  const chosen = new Map();
+  for (const { hunk, at } of lines)
+    chosen.set(hunk, (chosen.get(hunk) ?? new Set()).add(at));
+  return [...chosen]
+    .map(([hunk, ats]) => {
+      const marked = hunk.lines.map(
+        (line, at) => `${ats.has(at) ? "*" : " "}${diffLineText(line)}`,
+      );
+      return `${[hunk.header, ...marked].join("\n")}\n`;
+    })
+    .join("");
+};
+
+/**
+ * Whether the press asks to choose lines, and how: a plain one on a line's numbers chooses it alone, Shift draws a
+ * range anywhere on it, and the primary key (primaryHeld) takes it in or out; null for a plain press on its code,
+ * which takes a comment.
+ * @param {RowPart} part
+ * @param {{ shift: boolean, primary: boolean }} held
+ * @returns {LinePick | null}
+ */
+export const linePick = (part, { shift, primary }) => {
+  if (shift) return LINE_PICK.range;
+  if (primary) return LINE_PICK.toggle;
+  return part === ROW_PART.numbers ? LINE_PICK.only : null;
+};
+
 // A hunk's @@ line up to its second @@: the lines it covers, without the code git quotes after them.
 const HUNK_RANGE = /^@@ [^@]* @@/;
+
+/** "a line", "3 lines": how many lines go. @param {HunkLine[]} lines */
+const linesCounted = ({ length }) =>
+  length === 1 ? "a line" : `${length} lines`;
+
+/** @type {ByDiscard<string>} */
+const DISCARD_LABEL = {
+  file: () => "Discard a file's changes",
+  hunk: () => "Discard a hunk",
+  lines: ({ lines }) => `Discard ${linesCounted(lines)}`,
+};
 
 /**
  * A discard as the Changes panel names it: the label of its question, its failure and its done line.
  * @param {Discard} discard
  */
-export const discardLabel = ({ hunk }) =>
-  hunk === null ? "Discard a file's changes" : "Discard a hunk";
+export const discardLabel = (discard) => byDiscard(DISCARD_LABEL, discard);
 
 /**
- * What a discard throws away, in a line of its own: the file, and a hunk's lines.
+ * Numbers as runs of the ones that follow each other: 2, 4–6.
+ * @param {number[]} numbers in order
+ */
+const numberRuns = (numbers) => {
+  /** @type {string[]} */
+  const runs = [];
+  let from = numbers[0];
+  for (const [at, number] of numbers.entries()) {
+    const next = numbers[at + 1];
+    if (next === number + 1) continue;
+    runs.push(from === number ? String(number) : `${from}–${number}`);
+    from = next;
+  }
+  return runs.join(", ");
+};
+
+/**
+ * The lines a discard takes, by their side and numbers: a removed line by its old number, an added one by its new.
+ * @param {HunkLine[]} lines
+ */
+const linesWhere = (lines) =>
+  [
+    { kind: LINE_KIND.del, side: SIDE.old },
+    { kind: LINE_KIND.add, side: SIDE.new },
+  ]
+    .flatMap(({ kind, side }) => {
+      const numbers = lines.flatMap(({ hunk, at }) => {
+        const line = hunk.lines[at];
+        const number = line?.kind === kind ? line[side] : null;
+        return number == null ? [] : [number];
+      });
+      if (numbers.length === 0) return [];
+      return [
+        `${side} line${numbers.length === 1 ? "" : "s"} ${numberRuns(numbers)}`,
+      ];
+    })
+    .join(", ");
+
+/** @type {ByDiscard<string>} */
+const DISCARDED = {
+  file: ({ file }) => file.path,
+  hunk: ({ file, hunk }) =>
+    `${file.path} ${HUNK_RANGE.exec(hunk.header)?.at(0) ?? hunk.header}`,
+  lines: ({ file, lines }) => `${file.path}: ${linesWhere(lines)}`,
+};
+
+/**
+ * What a discard throws away, in a line of its own: the file, a hunk's lines, or the lines chosen.
  * @param {Discard} discard
  * @returns {FailureLine}
  */
-export const discardedLine = ({ file, hunk }) => ({
+export const discardedLine = (discard) => ({
   file: true,
-  text:
-    hunk === null
-      ? file.path
-      : `${file.path} ${HUNK_RANGE.exec(hunk.header)?.at(0) ?? hunk.header}`,
+  text: byDiscard(DISCARDED, discard),
 });
 
 /** @param {string} text @returns {FailureLine} */
@@ -1036,6 +1326,39 @@ const WHAT_GOES = {
     [FILE_STATUS.modified]: ONE_HUNK,
     [FILE_STATUS.renamed]: ONE_HUNK,
   },
+};
+
+/**
+ * What goes when lines go: the added ones chosen go and the removed ones come back; a new file goes whole when they are
+ * all of it.
+ * @param {Discard<"lines">} discard
+ */
+const linesGoing = ({ file, lines }) => {
+  const chosen = lines.map(({ hunk, at }) => hunk.lines[at]?.kind);
+  const adds = chosen.filter((kind) => kind === LINE_KIND.add).length;
+  const dels = chosen.filter((kind) => kind === LINE_KIND.del).length;
+  if (file.status === FILE_STATUS.added) {
+    const all = file.hunks.flatMap(({ lines: all }) => all).length;
+    if (adds === all)
+      return adds === 1
+        ? WHAT_GOES.hunk[FILE_STATUS.added]
+        : "They are all of this new file: the file is deleted.";
+    return `The added line${adds === 1 ? " goes" : "s go"}; the rest of this new file stays.`;
+  }
+  const parts = [
+    ...(adds === 0 ? [] : [`the added line${adds === 1 ? " goes" : "s go"}`]),
+    ...(dels === 0
+      ? []
+      : [`the removed line${dels === 1 ? " comes" : "s come"} back`]),
+  ].join(" and ");
+  return `${parts.charAt(0).toUpperCase()}${parts.slice(1)}; the file's other changes stay.`;
+};
+
+/** What goes, in words, by what is discarded. @type {ByDiscard<string>} */
+const GOING = {
+  file: ({ file }) => WHAT_GOES.file[file.status],
+  hunk: ({ file }) => WHAT_GOES.hunk[file.status],
+  lines: linesGoing,
 };
 
 /**
@@ -1079,11 +1402,7 @@ export const discardAsk = (discard, { agent, unsaved }) => {
       confirm: "Discard",
       lines: [
         discardedLine(discard),
-        said(
-          WHAT_GOES[discard.hunk === null ? "file" : "hunk"][
-            discard.file.status
-          ],
-        ),
+        said(byDiscard(GOING, discard)),
         // The state folder is the one forge-git.sh finds, which XDG_STATE_HOME moves and the app cannot read: the done
         // line gives its path.
         said("A copy is kept first, in forgerdr's state folder."),
@@ -1103,13 +1422,20 @@ export const discardAsk = (discard, { agent, unsaved }) => {
   };
 };
 
+/** What a done line names before the file. @type {ByDiscard<string>} */
+const DONE_PART = {
+  file: () => "",
+  hunk: () => "a hunk of ",
+  lines: ({ lines }) => `${linesCounted(lines)} of `,
+};
+
 /**
  * What the panel says once a discard is done: what went, and where forge-git.sh kept its copy.
  * @param {Discard} discard
  * @param {string} kept the copy's folder, as forge-git.sh answered
  */
-export const discardDone = ({ file, hunk }, kept) =>
-  `Discarded ${hunk === null ? "" : "a hunk of "}${file.path}: a copy is in ${kept}`;
+export const discardDone = (discard, kept) =>
+  `Discarded ${byDiscard(DONE_PART, discard)}${discard.file.path}: a copy is in ${kept}`;
 
 /**
  * Whether the IDE holds a file unsaved: the live ttt open on the file's checkout lists it (a submodule's file is edited

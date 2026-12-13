@@ -31,38 +31,46 @@
 #                              stash-apply <stash> <sha> | stash-drop <stash> <sha> (refused when the stash at that
 #                              place is no longer the commit read: every checkout and session shares the stack) |
 #                              ours <path> | theirs <path> | resolve <path> | continue | abort |
-#                              discard <path> | discard-hunk <path> <hunk file>
+#                              discard <path> | discard-hunk <path> <hunk file> | discard-lines <path> <lines file>
 #                            switch, delete and delete-force given the linked worktree that has the branch open remove
 #                            it first, as bin/forge-worktree-remove.sh does, which refuses uncommitted work; never the
 #                            main checkout, nor the checkout acted in. Before it goes, switch is refused when the
 #                            checkout acted in is in the middle of an operation or would lose local changes, and delete
 #                            when it would not delete the branch. delete takes a branch the base holds whatever HEAD is
 #                            on (nothing is lost), else as git branch -d does.
-#                            discard and discard-hunk throw away what the Changes panel shows of a file, its diff from
-#                            HEAD to what the checkout holds (bin/forge-changes.sh diff); the checkout is the one the
-#                            file is in, a submodule's own for a file there, and the path is from its top. discard takes
-#                            all of it: a file HEAD has goes back to HEAD's, staged and not; a new one, untracked or
-#                            added, is deleted and leaves the index; a link is a link, never what it leads to.
-#                            discard-hunk takes one hunk, which the hunk file holds as the panel showed it: its @@ line
-#                            whole, then its lines with their " ", "-" or "+", each ending in a newline; lines that
+#                            discard, discard-hunk and discard-lines throw away what the Changes panel shows of a file,
+#                            its diff from HEAD to what the checkout holds (bin/forge-changes.sh diff); the checkout is
+#                            the one the file is in, a submodule's own for a file there, and the path is from its top.
+#                            discard takes all of it: a file HEAD has goes back to HEAD's, staged and not; a new one,
+#                            untracked or added, is deleted and leaves the index; a link is a link, never what it leads
+#                            to. discard-hunk takes one hunk, which the hunk file holds as the panel showed it: its @@
+#                            line whole, then its lines with their " ", "-" or "+", each ending in a newline; lines that
 #                            start with "\" and empty ones are left out of the comparison, and a line past 4000
 #                            characters is cut as the panel's diff cuts it. The hunk is found in the file's diff read
-#                            again, else refused as changed since it was shown. The one hunk of a new file is all of
-#                            it: the file goes as discard has it go. A file HEAD has loses the hunk from the checkout's
-#                            file alone when nothing of the file is staged (the index holds HEAD's), from the index too
-#                            when all of it is (the index holds the checkout's); a file staged in part, and one whose
-#                            type changed (a file turned link), are refused, and git apply --check goes first, so
-#                            nothing is left half done. A path with a line break in it, one that leads out of the
-#                            checkout (absolute, through .. or a linked folder), a submodule, a folder, a file in
-#                            conflict and one with no changes are refused. Before anything goes, a folder of its own
-#                            keeps it, under ${XDG_STATE_HOME:-~/.local/state}/forgerdr/changes/discarded, both the
-#                            user's alone (700), as are forgerdr/ and changes/ when this makes them (ones already there
-#                            keep their mode); it is named <UTC time>-<checkout's folder>-<path made safe>.<random> and
-#                            holds before, the file as it was, bytes and all, when it was there; staged, what the index
-#                            held, when it was neither HEAD's nor the file's; discarded.patch, what went as git apply
-#                            takes it back: the file's diff from HEAD, binary too, or the hunk with its file's header.
-#                            When git cannot read the file, or any of it cannot be kept, nothing goes and no folder is
-#                            left. The answer, alone on stdout, is that folder's path.
+#                            again, else refused as changed since it was shown. The one hunk of a new file is all of it:
+#                            the file goes as discard has it go. A file HEAD has loses the hunk from the checkout's file
+#                            alone when nothing of the file is staged (the index holds HEAD's), from the index too when
+#                            all of it is (the index holds the checkout's); a file staged in part, and one whose type
+#                            changed (a file turned link), are refused, and git apply --check goes first, so nothing is
+#                            left half done. discard-lines takes the lines chosen of one or more hunks, which the lines
+#                            file holds as hunk files do, every line after an @@ line marked first with * when it is
+#                            chosen and a space when it is not: an added line chosen goes, a removed one comes back, the
+#                            others stay, and a context line chosen changes nothing; lines that change nothing at all
+#                            are refused. A new file loses them and stays, or goes whole when they are all of it; a file
+#                            deleted here, and a link, whose one line ends with no line break, are refused. Its hunks
+#                            are found, and its index treated, as discard-hunk has them. A path with a line break in it,
+#                            one that leads out of the checkout (absolute, through .. or a linked folder), a submodule,
+#                            a folder, a file in conflict and one with no changes are refused. Before anything goes, a
+#                            folder of its own keeps it, under
+#                            ${XDG_STATE_HOME:-~/.local/state}/forgerdr/changes/discarded, both the user's alone (700),
+#                            as are forgerdr/ and changes/ when this makes them (ones already there keep their mode); it
+#                            is named <UTC time>-<checkout's folder>-<path made safe>.<random> and holds before, the
+#                            file as it was, bytes and all, when it was there; staged, what the index held, when it was
+#                            neither HEAD's nor the file's; discarded.patch, what went as git apply takes it back: the
+#                            file's diff from HEAD, binary too, or the hunk or the lines with their file's header. When
+#                            git cannot read the file, any of it cannot be kept, or git fails to throw it away, nothing
+#                            goes and no folder is left.
+#                            The answer, alone on stdout, is that folder's path.
 #                            git's own words for one, on stderr, never an editor or a prompt: what talks to origin runs
 #                            with GIT_TERMINAL_PROMPT=0. Exits 0 when done, 3 when origin asked for credentials nobody
 #                            can type here (the panel offers a terminal), 1 otherwise.
@@ -85,6 +93,12 @@ readonly SHOWN=(--no-color --no-ext-diff --no-textconv --src-prefix=a/ --dst-pre
 readonly DIFFERS=1
 # The mode git gives a submodule's entry.
 readonly GITLINK=160000
+# The mark of a line chosen in a lines file (discard-lines).
+readonly LINE_CHOSEN="*"
+# What lines_patch exits with when a line chosen is not in the diff, and when none of them is added or removed: neither
+# 1 nor 2, which awk exits with when it fails.
+readonly LINE_ASTRAY=4
+readonly LINE_UNCHANGED=5
 # How many bytes of a path a backup's name keeps.
 readonly NAME_PART_MAX=80
 readonly USAGE="usage: forge-git.sh refs <repo> | graph <repo> <skip> <max> | show <repo> <sha> | fetch <repo> \
@@ -479,14 +493,20 @@ keep() {
   printf '%s\n' "$backup"
 }
 
+# Takes back what keep kept for a discard git failed to make, then exits.
+unkeep() {
+  rm -rf "$(cat "$scratch/kept")"
+  exit 1
+}
+
 # Throws away all of a file's changes, kept first with their patch; prints where they were kept.
 throw_away() {
   local top="$1" path="$2" state="$3" patch="$4"
   keep "$top" "$path" "$state" "$patch" > "$scratch/kept"
   case "$state" in
-    "??") rm -f -- "$top/$path" ;;
-    A? | ?A) change "$top" --literal-pathspecs rm -q -f -- "$path" >&2 ;;
-    *) change "$top" --literal-pathspecs restore --source=HEAD --staged --worktree -- "$path" >&2 ;;
+    "??") rm -f -- "$top/$path" || unkeep ;;
+    A? | ?A) (change "$top" --literal-pathspecs rm -q -f -- "$path") >&2 || unkeep ;;
+    *) (change "$top" --literal-pathspecs restore --source=HEAD --staged --worktree -- "$path") >&2 || unkeep ;;
   esac
   cat "$scratch/kept"
 }
@@ -498,10 +518,11 @@ discard() {
   throw_away "$top" "$path" "$state" "$scratch/patch"
 }
 
-# Throws away the hunk of a file HEAD has, which the diff read holds at a number, kept first: from the checkout's file
-# alone when nothing of the file is staged, from the index too when all of it is; prints where it was kept.
-take_hunk() {
-  local top="$1" path="$2" state="$3" from="$4" number="$5" where=()
+# Takes a patch of a file's changes off it, kept first: from the checkout's file alone when nothing of the file is
+# staged, from the index too when all of it is; prints where it was kept. Arguments: the checkout, the path, its state,
+# HEAD, the patch, and what to say when it no longer comes off cleanly.
+take_patch() {
+  local top="$1" path="$2" state="$3" from="$4" patch="$5" refused="$6" where=()
   # Stat times brought up to date, or git apply --index would take a file the index holds as changed.
   git -C "$top" update-index -q --refresh >/dev/null 2>&1 || true
   if ! git -C "$top" --literal-pathspecs diff --cached --quiet "$from" -- "$path"; then
@@ -509,12 +530,16 @@ take_hunk() {
 are not: discard the whole file, or stage or unstage all of it first"
     where=(--index)
   fi
-  one_hunk "$number" "$scratch/diff" > "$scratch/hunk.patch"
-  git -C "$top" apply --check -R --whitespace=nowarn ${where[@]+"${where[@]}"} "$scratch/hunk.patch" \
-    || forge_die "this hunk no longer comes off $path cleanly: look again"
-  keep "$top" "$path" "$state" "$scratch/hunk.patch" > "$scratch/kept"
-  change "$top" apply -R --whitespace=nowarn ${where[@]+"${where[@]}"} "$scratch/hunk.patch" >&2
+  git -C "$top" apply --check -R --whitespace=nowarn ${where[@]+"${where[@]}"} "$patch" || forge_die "$refused"
+  keep "$top" "$path" "$state" "$patch" > "$scratch/kept"
+  (change "$top" apply -R --whitespace=nowarn ${where[@]+"${where[@]}"} "$patch") >&2 || unkeep
   cat "$scratch/kept"
+}
+
+# Throws away the hunk of a file HEAD has, which the diff read holds at a number, as take_patch has a patch go.
+take_hunk() {
+  one_hunk "$5" "$scratch/diff" > "$scratch/hunk.patch"
+  take_patch "$1" "$2" "$3" "$4" "$scratch/hunk.patch" "this hunk no longer comes off $2 cleanly: look again"
 }
 
 discard_hunk() {
@@ -539,6 +564,151 @@ discard_hunk() {
   esac
 }
 
+# Splits a lines file into one hunk file a hunk, as hunk_number reads them (<prefix>.<n>), and the lines chosen in each,
+# "<n> <line>" a line, counted as hunk_number counts them (<prefix>.chosen). Prints how many hunks it holds; exits 1
+# on a line marked with anything but the two marks.
+split_lines() {
+  LC_ALL=C awk -v out="$2" -v chosen="$LINE_CHOSEN" '
+    function kept(line) { return line != "" && substr(line, 1, 1) != "\\" }
+    BEGIN { printf "" > (out ".chosen") }
+    /^@@ / { if (n) close(file); n++; file = out "." n; print > file; at = 0; next }
+    !n { exit 1 }
+    {
+      mark = substr($0, 1, 1)
+      if (mark != chosen && mark != " ") exit 1
+      line = substr($0, 2)
+      print line > file
+      if (!kept(line)) next
+      at++
+      if (mark == chosen) print n " " at > (out ".chosen")
+    }
+    END { print n + 0 }' "$1"
+}
+
+# The patch of the lines chosen of a file's diff, which git apply -R takes off it: in each hunk a line chosen keeps its
+# sign, an added one not chosen stays as context and a removed one not chosen is left out, the counts and starts made
+# again; a context line chosen changes nothing. A "\" line goes with the line it follows, but a removed line's, which
+# says it ended the old side, is left out once a line after it stays there: the line comes back with its line break. A
+# new file's header becomes a change's, since the file stays. An empty line is a context line diff.suppressBlankEmpty
+# left blank. Arguments: the lines chosen ("<hunk> <line>", counted as hunk_number counts them), the diff, 1 for a new
+# file; exits LINE_ASTRAY when a line chosen is not in the diff, LINE_UNCHANGED when the patch would change nothing:
+# none of them is added or removed, or they are a removed line and the same line added again.
+lines_patch() {
+  LC_ALL=C awk -v new="$3" -v astray="$LINE_ASTRAY" -v unchanged="$LINE_UNCHANGED" '
+    function flush(  start, k, sign, side, olds, news) {
+      if (!keep || !any) return
+      start = from + offset + (taken == 0 && put > 0 ? -1 : 0) + (put == 0 && taken > 0 ? 1 : 0)
+      printf "@@ -%d,%d +%d,%d @@%s\n", start, taken, from, put, rest
+      for (k = 1; k <= count; k++) {
+        if (k in dropped) continue
+        print body[k]
+        sign = substr(body[k], 1, 1)
+        if (sign != "\\") side = sign
+        if (side != "+") olds = olds body[k] "\n"
+        if (side != "-") news = news body[k] "\n"
+      }
+      # A "\" line is the side of the line it follows; a removed line and an added one of the same text are the same.
+      gsub(/(^|\n)[-+ ]/, "\n", olds); gsub(/(^|\n)[-+ ]/, "\n", news)
+      if (olds != news) changed = 1
+      offset += taken - put
+    }
+    function stays(line) {
+      body[++count] = line; taken++
+      if (ended) { dropped[ended] = 1; ended = 0 }
+    }
+    FILENAME == ARGV[1] { wanted[$1 " " $2] = 1; hunks[$1] = 1; total++; next }
+    /^@@ / {
+      flush()
+      n++; at = 0; count = 0; any = 0; taken = 0; put = 0; last = ""; ended = 0; keep = n in hunks
+      split("", dropped)
+      split($3, plus, ",")
+      from = substr(plus[1], 2) + 0
+      rest = substr($0, index(substr($0, 3), "@@") + 4)
+      next
+    }
+    !n {
+      if (/^(old|new) mode /) next
+      if (new && (/^new file mode / || /^index / || /^--- /)) next
+      if (new && /^\+\+\+ "b\//) print "--- \"a/" substr($0, 8)
+      else if (new && /^\+\+\+ b\//) print "--- a/" substr($0, 7)
+      print
+      next
+    }
+    !keep { next }
+    /^\\/ {
+      if (last == "") next
+      body[++count] = $0
+      if (last == "-") ended = count
+      next
+    }
+    $0 == "" { stays(" "); put++; last = " "; next }
+    {
+      sign = substr($0, 1, 1)
+      at++
+      chosen = (n " " at) in wanted
+      if (chosen) found++
+      if (chosen && sign != " ") any = 1
+      if (sign == "+" && chosen) { body[++count] = $0; put++; last = "+" }
+      else if (sign == "+") { stays(" " substr($0, 2)); put++; last = " " }
+      else if (sign == "-" && chosen) { stays($0); last = "-" }
+      else if (sign == "-") last = ""
+      else { stays($0); put++; last = " " }
+    }
+    END { flush(); if (found != total) exit astray; if (!changed) exit unchanged }' "$1" "$2"
+}
+
+# Throws away the lines chosen of a file's hunks, which a lines file holds: each hunk as the panel showed it, as a hunk
+# file holds one, every line after its @@ line marked first, * when it is chosen, a space when it is not. A file HEAD
+# has loses them as take_hunk has a hunk go; a new file loses them and stays, unless they are all of it, when it goes
+# whole as discard has it go. Prints where they were kept.
+discard_lines() {
+  local top="$1" path="$2" lines="$3" state from count number k taken all new=0
+  [ -f "$lines" ] && [ -r "$lines" ] || forge_die "no lines to read in $lines"
+  case "$lines" in /*) ;; *) lines="./$lines" ;; esac
+  state="$(file_state "$top" "$path")"
+  case "$state" in
+    T? | ?T) forge_die "$path changed its type: discard the whole file" ;;
+    D? | ?D) forge_die "$path is deleted here: bring back its hunk or all of it" ;;
+  esac
+  count="$(split_lines "$lines" "$scratch/want")" || forge_die "$lines is no lines file: look again"
+  [ -s "$scratch/want.chosen" ] || forge_die "no changed line chosen in $lines"
+  from="$(head_of "$top")"
+  file_diff "$top" "$from" "$path" "$state" "$scratch/diff"
+  forge_cut_diff "$DIFF_MAX" "$DIFF_BYTES" "$LINE_MAX" < "$scratch/diff" > "$scratch/shown"
+  : > "$scratch/chosen"
+  for ((k = 1; k <= count; k++)); do
+    number="$(hunk_number "$scratch/want.$k" "$scratch/shown")"
+    [ -n "$number" ] || forge_die "these lines changed since they were shown: look again"
+    awk -v k="$k" -v number="$number" '$1 == k { print number, $2 }' "$scratch/want.chosen" >> "$scratch/chosen"
+  done
+  # A hunk given twice chooses its lines once.
+  LC_ALL=C sort -u -o "$scratch/chosen" "$scratch/chosen"
+  case "$state" in
+    "??" | A? | ?A)
+      # A new file's one hunk is all of it: every line of it chosen, it goes whole.
+      taken="$(grep -c '' "$scratch/chosen")"
+      all="$(awk '/^@@ /{ n++; next } n && $0 != "" && substr($0, 1, 1) != "\\"' "$scratch/diff" | grep -c '')"
+      if [ "$taken" -eq "$all" ]; then
+        file_diff "$top" "$from" "$path" "$state" "$scratch/patch" --binary
+        throw_away "$top" "$path" "$state" "$scratch/patch"
+        return
+      fi
+      new=1 ;;
+  esac
+  # A link's one line is where it leads, with no line break after it: a part of it would lead somewhere else.
+  if awk '/^@@ /{ exit } /^index .* 120000$/ || /^(new file |deleted file |old |new )mode 120000$/{ link = 1 }
+      END { exit !link }' "$scratch/diff"; then
+    forge_die "$path is a link: discard its hunk or all of it"
+  fi
+  lines_patch "$scratch/chosen" "$scratch/diff" "$new" > "$scratch/lines.patch" || case $? in
+    "$LINE_UNCHANGED") forge_die "the lines chosen in $lines change nothing: choose others" ;;
+    "$LINE_ASTRAY") forge_die "these lines changed since they were shown: look again" ;;
+    *) forge_die "could not make the patch of these lines: nothing was discarded" ;;
+  esac
+  take_patch "$top" "$path" "$state" "$from" "$scratch/lines.patch" \
+    "these lines no longer come off $path cleanly: look again"
+}
+
 takes() {
   [ "$1" -eq "$2" ] || forge_die "$3 takes $1 argument(s)"
 }
@@ -551,7 +721,7 @@ run_op() {
   shift 2
   case "$op" in
     ours | theirs | resolve | discard) takes 1 $# "$op" ;;
-    discard-hunk) takes 2 $# "$op" ;;
+    discard-hunk | discard-lines) takes 2 $# "$op" ;;
     *) plain "$@" ;;
   esac
   case "$op" in
@@ -605,6 +775,7 @@ run_op() {
     resolve) change "$top" --literal-pathspecs add -- "$1" ;;
     discard) discard "$top" "$1" ;;
     discard-hunk) discard_hunk "$top" "$1" "$2" ;;
+    discard-lines) discard_lines "$top" "$1" "$2" ;;
     continue | abort)
       takes 0 $# "$op"
       state="$(op_of "$top")"

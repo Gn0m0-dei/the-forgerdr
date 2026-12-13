@@ -7,8 +7,8 @@
 // spec session in the main checkout. Review, the same in every mode, opens a review per pull request URL of any
 // provider, each in a tab of its own beside its review view, as the review key does. Security audits one of the forge's
 // checkouts, picked, with its work item when given: its security session parked behind its view, as /forgerdr:security
-// in the app does. The preview says what each item starts and skips what it cannot, saying why. ⌘↵ starts it all, Esc
-// or Cancel leaves.
+// in the app does. The preview says what each item starts and skips what it cannot, saying why. ⌘↵ (Ctrl+↵ on Linux
+// and Windows) starts it all, Esc or Cancel leaves.
 import {
   h_flex,
   Input,
@@ -26,9 +26,11 @@ import {
   readForge,
 } from "../bridges/forge.js";
 import { readSpacesGit } from "../bridges/git.js";
+import { platformNow } from "../bridges/layout.js";
 import { placeOf } from "../bridges/places.js";
 import { mainCheckoutOf } from "../forges.js";
-import { counted } from "../format.js";
+import { counted, primaryKeys } from "../format.js";
+import { primaryHeld } from "../input.js";
 import { BUTTON_LABEL, KEY_BUTTON, keyButton } from "../kit/buttons.js";
 import { tag } from "../kit/chips.js";
 import { control } from "../kit/control.js";
@@ -168,7 +170,7 @@ const focusEnd = (state) => {
 
 /**
  * Fields that take one item each, one at least: items pasted or typed after the first go a field each right after it
- * (splitField), Enter adds the next there, ⌘↵ starts the work.
+ * (splitField), Enter adds the next there, the primary key with Enter starts the work.
  * @param {string} key what its elements' ids start with
  * @param {string} placeholder
  * @param {() => void} onStart
@@ -453,7 +455,7 @@ export const start = (cx) => {
 
   const launches = () => launchesOf[tab]();
 
-  // ⌘↵ in a field may reach the dialog's keys besides the field's submit: the work starts once.
+  // The primary key with Enter in a field may reach the dialog's keys besides the field's submit: the work starts once.
   let started = false;
   const act = () => {
     if (started) return;
@@ -1159,7 +1161,11 @@ export const start = (cx) => {
       .border(2)
       .border_color(k.line)
       .on_key_down((event, cx) => {
-        if (event.key !== "enter" || !event.modifiers.platform) return;
+        if (
+          event.key !== "enter" ||
+          !primaryHeld(event.modifiers, platformNow())
+        )
+          return;
         cx.stop_propagation();
         act();
       })
@@ -1242,7 +1248,10 @@ export const start = (cx) => {
               keyButton(
                 ready.length === 0 ? KEY_BUTTON.ghost : KEY_BUTTON.primary,
                 goLabels[tab],
-                { icon: ICON.hammer, key: "⌘↵" },
+                {
+                  icon: ICON.hammer,
+                  key: primaryKeys(platformNow(), "↵"),
+                },
               ),
               "start-go",
               act,

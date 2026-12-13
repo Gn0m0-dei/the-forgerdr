@@ -747,6 +747,12 @@ const SIGN = { add: "+", ctx: " ", del: "-" };
  * @property {number} [shift] how far its file's code is scrolled sideways, in layout px (round.js sideScroll)
  * @property {Run[]} [runs] its code in runs of one syntax kind each (tokenizer.js tokenizeHunk), each drawn in its
  *   kind's colour; without them the code is drawn in the text's colour
+ * @property {boolean} [drops] its list throws lines away: a column right after the + holds a line's discard button,
+ *   empty on one that cannot go, so the numbers of every line of the list line up
+ * @property {{ id: string, words: string }} [drop] its discard button, in that column, which shows with the + and says
+ *   its words under the pointer: an id for the pointer, as the +'s
+ * @property {boolean} [chosen] one of the lines chosen to discard: its numbers are lit
+ * @property {boolean} [held] its + and its discard button show without the pointer: a comment is written on it
  */
 
 const PLUS_WIDTH = CODE.plus;
@@ -793,6 +799,10 @@ export const diffLine = ({
   plus,
   runs,
   shift = 0,
+  drops = false,
+  drop,
+  chosen = false,
+  held = false,
 }) => {
   const k = tokens();
   const tint = {
@@ -807,7 +817,15 @@ export const diffLine = ({
       .pr(8)
       .flex()
       .justify_end()
-      .child(text(value === null ? "" : String(value), "mono", 12, k.muted));
+      .when(chosen, (el) => el.bg(withAlpha(k.accent, 0.35)))
+      .child(
+        text(
+          value === null ? "" : String(value),
+          "mono",
+          12,
+          chosen ? k.fg : k.muted,
+        ),
+      );
   const line = h_flex()
     .size_full()
     .items_center()
@@ -838,30 +856,44 @@ export const diffLine = ({
   if (plus === undefined) return line;
   // A hover styles the element it is on and nothing inside it, a text's colour included. So the + is drawn in a sheet
   // over the whole line, see-through until the pointer is over it: the sheet's own opacity is what the hover changes,
-  // and what is drawn in it shows with it.
+  // and what is drawn in it shows with it. The discard button is drawn in it too, right after the +.
+  const sheet = h_flex()
+    .id(plus)
+    .absolute()
+    .inset_0()
+    .bg(withAlpha(k.accent, 0.1))
+    .opacity(held ? 1 : 0)
+    .hover((style) => style.opacity(1))
+    .child(
+      h_flex()
+        .flex_none()
+        .w(PLUS_WIDTH)
+        .h_full()
+        .items_center()
+        .justify_center()
+        .bg(k.accent)
+        .child(text("+", "mono", 14, k.onAccent)),
+    );
   return h_flex()
     .relative()
     .size_full()
-    .pl(PLUS_WIDTH)
+    .pl(PLUS_WIDTH + (drops ? CODE.drop : 0))
     .child(line)
     .child(
-      h_flex()
-        .id(plus)
-        .absolute()
-        .inset_0()
-        .bg(withAlpha(k.accent, 0.1))
-        .opacity(0)
-        .hover((style) => style.opacity(1))
-        .child(
-          h_flex()
-            .flex_none()
-            .w(PLUS_WIDTH)
-            .h_full()
-            .items_center()
-            .justify_center()
-            .bg(k.accent)
-            .child(text("+", "mono", 14, k.onAccent)),
-        ),
+      drops && drop !== undefined
+        ? sheet.child(
+            h_flex()
+              .id(drop.id)
+              .flex_none()
+              .w(CODE.drop)
+              .h_full()
+              .items_center()
+              .justify_center()
+              .bg(k.failed)
+              .tooltip(drop.words)
+              .child(icon(ICON.trash, k.onAccent)),
+          )
+        : sheet,
     );
 };
 

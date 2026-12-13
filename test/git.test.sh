@@ -545,6 +545,12 @@ printf 'unreadable\n' > unreadable.txt && chmod 000 unreadable.txt
 expect "nor a new one, which stays" "1 yes $count" \
   "$(status_of git_ run "$desk" discard unreadable.txt) $(exists unreadable.txt) $(folders)"
 chmod 644 unreadable.txt && rm unreadable.txt
+printf 'locked out\n' >> kept.txt
+touch .git/index.lock
+expect "a discard whose git step fails is refused" 1 "$(status_of git_ run "$desk" discard kept.txt)"
+expect "keeping the file, and taking back its backup" "locked out $count" "$(tail -n 1 kept.txt) $(folders)"
+rm .git/index.lock
+git checkout -q -- kept.txt
 # git diff --no-index exits 1, as when the sides differ, when it cannot read the file.
 cat > "$sandbox/bin/git" <<EOF
 #!/usr/bin/env bash
@@ -635,6 +641,195 @@ git reset -q --hard
 mkdir stray && printf 'a\n' > stray/a.txt
 expect "a folder is refused, saying so" 1 "$(git_ run "$desk" discard stray 2>&1 | grep -c 'is a folder')"
 rm -rf stray
+# discard-lines: the lines chosen of the hunks shown, marked * in a copy of each hunk, the rest marked with a space.
+# Arguments: the path, then for each hunk its number and the numbers of the lines chosen in it, counted from 1 over the
+# hunk's lines as forge-changes.sh prints them, its "\" lines too.
+lines_of() {
+  local path="$1"
+  shift
+  : > "$sandbox/lines"
+  while [ $# -gt 0 ]; do
+    hunk_of "$path" "$1"
+    awk -v chosen=" $2 " 'NR == 1 { print; next } { print (index(chosen, " " (NR - 1) " ") ? "*" : " ") $0 }' \
+      "$sandbox/hunk" >> "$sandbox/lines"
+    shift 2
+  done
+}
+# A file's bytes, a line break shown as \n: what tr would lose at its end.
+bytes() { od -An -c "$1" | tr -s ' \n' ' ' | sed 's/^ //; s/ $//'; }
+printf '1\n2\n3\n4\n5\n6\n' > lines.txt && git add lines.txt && git commit -qm lines
+printf '1\n2\nadded a\nadded b\n3\n5\n6\n' > lines.txt
+lines_of lines.txt 1 3
+backup="$(git_ run "$desk" discard-lines lines.txt "$sandbox/lines")"
+expect "discard-lines takes an added line chosen away, and the others stay" "1 2 added b 3 5 6" \
+  "$(tr '\n' ' ' < lines.txt | sed 's/ $//')"
+expect "keeping the file as it was" "added a" "$(sed -n 3p "$backup/before")"
+git apply "$backup/discarded.patch"
+expect "git apply of its backup brings the line back" "1 2 added a added b 3 5 6" \
+  "$(tr '\n' ' ' < lines.txt | sed 's/ $//')"
+lines_of lines.txt 1 "6"
+quiet git_ run "$desk" discard-lines lines.txt "$sandbox/lines"
+expect "a removed line chosen comes back, the added ones stay" "1 2 added a added b 3 4 5 6" \
+  "$(tr '\n' ' ' < lines.txt | sed 's/ $//')"
+git checkout -q -- lines.txt
+two_hunks
+lines_of numbers.txt 1 "2 3" 2 "4"
+quiet git_ run "$desk" discard-lines numbers.txt "$sandbox/lines"
+expect "lines chosen in two hunks go together: all of one, the removed line of the other" "2 18 eighteen" \
+  "$(sed -n 2p numbers.txt) $(sed -n 18,19p numbers.txt | tr '\n' ' ' | sed 's/ $//')"
+git checkout -q -- numbers.txt
+awk '{ print; if (NR == 2) print "extra a\nextra b" }' numbers.txt | sed 's/^18$/eighteen/' > numbers.new
+mv numbers.new numbers.txt
+lines_of numbers.txt 1 "3" 2 "4"
+backup="$(git_ run "$desk" discard-lines numbers.txt "$sandbox/lines")"
+expect "a hunk after one that lost lines starts where the lines before it left it" "@@ -16,7 +17,6 @@" \
+  "$(grep '^@@' "$backup/discarded.patch" | sed -n 2p)"
+expect "and both go" "extra b 18 eighteen" \
+  "$(sed -n 3p numbers.txt) $(sed -n 19,20p numbers.txt | tr '\n' ' ' | sed 's/ $//')"
+git checkout -q -- numbers.txt
+two_hunks
+lines_of numbers.txt 1 "1 3"
+quiet git_ run "$desk" discard-lines numbers.txt "$sandbox/lines"
+expect "a context line chosen with a changed one leaves only the changed one to go" "1 3" \
+  "$(sed -n 1,2p numbers.txt | tr '\n' ' ' | sed 's/ $//')"
+git checkout -q -- numbers.txt
+two_hunks
+git add numbers.txt
+lines_of numbers.txt 2 "4 5"
+quiet git_ run "$desk" discard-lines numbers.txt "$sandbox/lines"
+expect "lines of a file staged whole go from the index too" "18 18 two" \
+  "$(git show :numbers.txt | sed -n 18p) $(sed -n 18p numbers.txt) $(git show :numbers.txt | sed -n 2p)"
+git reset -q --hard
+two_hunks
+git add numbers.txt
+printf 'twenty-one\n' >> numbers.txt
+lines_of numbers.txt 1 "3"
+expect "a file staged in part is refused, saying why" 1 \
+  "$(git_ run "$desk" discard-lines numbers.txt "$sandbox/lines" 2>&1 | grep -c 'stage or unstage all of it')"
+git reset -q --hard
+two_hunks
+lines_of numbers.txt 1 "3"
+awk '{ if (NR == 3) print "three"; else print }' numbers.txt > numbers.new && mv numbers.new numbers.txt
+cp numbers.txt "$sandbox/numbers.before"
+expect "lines of a hunk that changed since it was shown are refused, saying so" 1 \
+  "$(git_ run "$desk" discard-lines numbers.txt "$sandbox/lines" 2>&1 | grep -c 'changed since they were shown')"
+expect "and the file is untouched" same "$(cmp -s numbers.txt "$sandbox/numbers.before" && echo same || echo changed)"
+git checkout -q -- numbers.txt
+two_hunks
+lines_of numbers.txt 1 ""
+expect "a lines file with no line chosen is refused" 1 \
+  "$(git_ run "$desk" discard-lines numbers.txt "$sandbox/lines" 2>&1 | grep -c 'no changed line chosen')"
+lines_of numbers.txt 1 "1 4"
+expect "and so is one whose lines chosen are all context" 1 \
+  "$(git_ run "$desk" discard-lines numbers.txt "$sandbox/lines" 2>&1 | grep -c 'change nothing')"
+expect "the file untouched" two "$(sed -n 2p numbers.txt)"
+git checkout -q -- numbers.txt
+printf 'a\nb\nc\n' > fresh.txt
+lines_of fresh.txt 1 "2"
+backup="$(git_ run "$desk" discard-lines fresh.txt "$sandbox/lines")"
+expect "a new file loses the lines chosen and stays, untracked" "a c ??" \
+  "$(tr '\n' ' ' < fresh.txt)$(git status --porcelain fresh.txt | cut -c1-2)"
+expect "kept as it was" "a b c" "$(tr '\n' ' ' < "$backup/before" | sed 's/ $//')"
+git apply "$backup/discarded.patch"
+expect "git apply of its backup brings them back" "a b c" "$(tr '\n' ' ' < fresh.txt | sed 's/ $//')"
+lines_of fresh.txt 1 "1"
+cat "$sandbox/lines" "$sandbox/lines" > "$sandbox/twice"
+quiet git_ run "$desk" discard-lines fresh.txt "$sandbox/twice"
+expect "a hunk given twice chooses its lines once" "b c" "$(tr '\n' ' ' < fresh.txt | sed 's/ $//')"
+printf 'a\nb\nc\n' > fresh.txt
+lines_of fresh.txt 1 "1 2 3"
+quiet git_ run "$desk" discard-lines fresh.txt "$sandbox/lines"
+expect "every line of a new file chosen takes all of it" no "$(exists fresh.txt)"
+printf 'x\ny\n' > staged.txt && git add staged.txt
+lines_of staged.txt 1 "1"
+quiet git_ run "$desk" discard-lines staged.txt "$sandbox/lines"
+expect "an added file loses the lines chosen from the index too" "y y" "$(cat staged.txt) $(git show :staged.txt)"
+git rm -qf staged.txt
+printf 'p\nq\n' > meant.txt && git add -N meant.txt
+lines_of meant.txt 1 "1"
+quiet git_ run "$desk" discard-lines meant.txt "$sandbox/lines"
+expect "a file added with --intent-to-add loses the lines chosen and stays" "q" "$(cat meant.txt)"
+git rm -qf meant.txt
+printf 'a\nb\n' > "$sandbox/tabbed"
+printf '@@ -0,0 +1,2 @@\n*+a\n +b\n' > "$sandbox/tabbed.lines"
+cp "$sandbox/tabbed" "odd	name.txt"
+quiet git_ run "$desk" discard-lines "odd	name.txt" "$sandbox/tabbed.lines"
+expect "a new file whose name git quotes loses the lines chosen" "b" "$(cat "odd	name.txt")"
+rm "odd	name.txt"
+printf 'a\nb' > tail.txt && git add tail.txt && git commit -qm tail
+printf 'a\nb\nc' > tail.txt
+lines_of tail.txt 1 "5"
+quiet git_ run "$desk" discard-lines tail.txt "$sandbox/lines"
+expect "an added last line with no newline after it comes off, the line before it keeping its line break" \
+  "a \n b \n" "$(bytes tail.txt)"
+git checkout -q -- tail.txt
+printf 'a\nb\nc' > tail.txt
+lines_of tail.txt 1 "2"
+backup="$(git_ run "$desk" discard-lines tail.txt "$sandbox/lines")"
+expect "a removed last line with no newline after it comes back with one, before the added lines" \
+  "a \n b \n b \n c" "$(bytes tail.txt)"
+git apply "$backup/discarded.patch"
+expect "and git apply of its backup takes it back off" "a \n b \n c" "$(bytes tail.txt)"
+lines_of tail.txt 1 "2 4"
+expect "the removed last line and the same line added again change nothing, and are refused" 1 \
+  "$(git_ run "$desk" discard-lines tail.txt "$sandbox/lines" 2>&1 | grep -c 'change nothing')"
+expect "the file untouched" "a \n b \n c" "$(bytes tail.txt)"
+git checkout -q -- tail.txt
+printf 'p\n\nq\nr\n' > blank.txt && git add blank.txt && git commit -qm blank
+printf 'p\n\nq\nnew\nr\n' > blank.txt
+git config diff.suppressBlankEmpty true
+lines_of blank.txt 1 "4"
+quiet git_ run "$desk" discard-lines blank.txt "$sandbox/lines"
+git config --unset diff.suppressBlankEmpty
+expect "a blank context line diff.suppressBlankEmpty leaves empty stays context" "p  q r" \
+  "$(tr '\n' ' ' < blank.txt | sed 's/ $//')"
+git checkout -q -- blank.txt
+ln -s old-target pointer && git add pointer && git commit -qm pointer
+rm pointer && ln -s new-target pointer
+lines_of pointer 1 "1"
+expect "a link is refused, saying to take its hunk or all of it" 1 \
+  "$(git_ run "$desk" discard-lines pointer "$sandbox/lines" 2>&1 | grep -c 'is a link')"
+expect "and still leads where it did" new-target "$(readlink pointer)"
+git checkout -q -- pointer
+printf 'x\n' > "named mode 120000" && git add "named mode 120000" && git commit -qm named
+printf 'x\ny\n' > "named mode 120000"
+lines_of "named mode 120000" 1 "2"
+quiet git_ run "$desk" discard-lines "named mode 120000" "$sandbox/lines"
+expect "a file whose name ends as a link's mode line does is no link" x "$(cat "named mode 120000")"
+git checkout -q -- "named mode 120000"
+printf 'x\n' > kind.txt && git add kind.txt && git commit -qm kind
+rm kind.txt && ln -s elsewhere kind.txt
+lines_of kind.txt 1 "1"
+expect "a file turned link is refused" 1 \
+  "$(git_ run "$desk" discard-lines kind.txt "$sandbox/lines" 2>&1 | grep -c 'changed its type')"
+rm kind.txt && git checkout -q -- kind.txt
+two_hunks
+lines_of numbers.txt 1 "2 3"
+cp "$sandbox/lines" ./-odd=lines
+quiet git_ run "$desk" discard-lines numbers.txt -odd=lines
+expect "a lines file named with = and a leading - is read as a file" 2 "$(sed -n 2p numbers.txt)"
+rm ./-odd=lines
+git checkout -q -- numbers.txt
+{ printf 'x\n'; head -c 5000 /dev/zero | tr '\0' y; printf '\n'; } > wide.txt
+git add wide.txt && git commit -qm wide
+{ printf 'x\nnew\n'; head -c 5000 /dev/zero | tr '\0' y; printf 'z\n'; } > wide.txt
+lines_of wide.txt 1 "2 4"
+quiet git_ run "$desk" discard-lines wide.txt "$sandbox/lines"
+expect "lines too long to show whole, chosen as the panel cut them, come off and back whole" "x 5000 new" \
+  "$(sed -n 1p wide.txt) $(sed -n 2p wide.txt | tr -d '\n' | wc -c | tr -d ' ') $(sed -n 3p wide.txt)"
+git checkout -q -- wide.txt
+two_hunks
+lines_of numbers.txt 1 "3"
+sed 's/^\*/!/' "$sandbox/lines" > "$sandbox/marked"
+expect "a lines file marked otherwise is refused" 1 \
+  "$(git_ run "$desk" discard-lines numbers.txt "$sandbox/marked" 2>&1 | grep -c 'no lines file')"
+git checkout -q -- numbers.txt
+rm lines.txt
+lines_of lines.txt 1 "1"
+expect "a file deleted here is refused, saying to take its hunk or all of it" 1 \
+  "$(git_ run "$desk" discard-lines lines.txt "$sandbox/lines" 2>&1 | grep -c 'deleted')"
+git checkout -q -- lines.txt
+
 git switch -q -c clash && printf 'theirs\n' > kept.txt && git commit -qam clash && git switch -q main
 printf 'mine\n' > kept.txt && git commit -qam mine
 quiet git merge clash || true

@@ -264,6 +264,7 @@ export const GIT_OP = Object.freeze({
   detach: "detach",
   discard: "discard",
   discardHunk: "discard-hunk",
+  discardLines: "discard-lines",
   fastForward: "fast-forward",
   merge: "merge",
   ours: "ours",
@@ -1744,6 +1745,16 @@ export const failureText = ({ label, op }, message) => ({
 });
 
 /**
+ * The operation of forge-git.sh that throws away what a discard of the Changes panel takes, by its kind.
+ * @type {Record<import("./changes.js").DiscardKind, GitOp>}
+ */
+export const DISCARD_OP = {
+  file: GIT_OP.discard,
+  hunk: GIT_OP.discardHunk,
+  lines: GIT_OP.discardLines,
+};
+
+/**
  * What the dialog says when a discard of the Changes panel is refused or fails: as failureText, what would have gone
  * first.
  * @param {Discard} discard
@@ -1752,10 +1763,7 @@ export const failureText = ({ label, op }, message) => ({
  */
 export const discardFailure = (discard, message) => {
   const { lines, title } = failureText(
-    {
-      label: discardLabel(discard),
-      op: discard.hunk === null ? GIT_OP.discard : GIT_OP.discardHunk,
-    },
+    { label: discardLabel(discard), op: DISCARD_OP[discard.kind] },
     message,
   );
   return { lines: [discardedLine(discard), ...lines], title };
