@@ -28,7 +28,10 @@ import {
   failureText,
   fileFolded,
   GIT_OP,
+  GOLEMS_SHOWN,
   GRAPH,
+  golemsMoreWords,
+  golemsShown,
   graphCheckoutItem,
   graphRows,
   headWaiting,
@@ -667,6 +670,59 @@ test("a commit's row places its branch chips after the lanes, each as wide as it
       ["x".repeat(40), 192, 342],
     ],
   );
+});
+
+test("a chip or a branch row shows its first golems, those that need the human first, and counts the rest", () => {
+  /** @param {string} title @param {import("herdr").Status} status */
+  const golem = (title, status) => ({
+    kind: "subagent",
+    sendable: true,
+    status,
+    terminal: title,
+    title,
+    where: "api · main",
+  });
+  const few = [golem("a", "done"), golem("b", "working")];
+  deepStrictEqual(golemsShown(few), { more: [], shown: few.toReversed() });
+  const many = [
+    golem("a", "done"),
+    golem("b", "idle"),
+    golem("c", "working"),
+    golem("d", "blocked"),
+    golem("e", "done"),
+    golem("f", "working"),
+  ];
+  const { more, shown } = golemsShown(many);
+  deepStrictEqual(
+    shown.map(({ title }) => title),
+    ["d", "c", "f"],
+  );
+  deepStrictEqual(
+    more.map(({ title }) => title),
+    ["b", "a", "e"],
+  );
+  strictEqual(GOLEMS_SHOWN, 3);
+  strictEqual(
+    golemsMoreWords(more),
+    "3 more AI sessions here: 1 ready, 2 done",
+  );
+  strictEqual(
+    golemsMoreWords([golem("x", "blocked")]),
+    "1 more AI session here: 1 needs you",
+  );
+});
+
+test("a chip with more golems than it shows is as wide as the ones it shows and its count", () => {
+  const chips = [{ kind: CHIP.local, name: "main", worktree: "/r/api" }];
+  /** @param {number} count */
+  const width = (count) => {
+    const [span] = chipSpans(chips, 1, () => count);
+    return (span?.to ?? 0) - (span?.from ?? 0);
+  };
+  // Frame 12, 4 glyphs of 6, the open mark (4 + 6), three golems (3 × 16), then "+N" (4 + its glyphs).
+  strictEqual(width(3), 12 + 24 + 10 + 48);
+  strictEqual(width(4), 12 + 24 + 10 + 48 + 4 + 2 * 6);
+  strictEqual(width(17), 12 + 24 + 10 + 48 + 4 + 3 * 6);
 });
 
 test("a double click on the graph checks out the branch whose chip it lands on, else the commit", () => {

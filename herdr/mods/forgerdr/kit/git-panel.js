@@ -4,7 +4,14 @@
 // controls.
 import { h_flex, v_flex } from "gpui-base";
 import { div, PathBuilder } from "gpui-kit";
-import { busyWords, CHIP, CHIP_ROW, GRAPH } from "../git-panel.js";
+import {
+  busyWords,
+  CHIP,
+  CHIP_ROW,
+  GRAPH,
+  golemsMoreWords,
+  golemsShown,
+} from "../git-panel.js";
 import { workingDots } from "./motion.js";
 import { ICON, icon } from "./sprites.js";
 import { fill, text } from "./text.js";
@@ -44,6 +51,31 @@ const busyDots = (busy) => {
             workingDots(12, busy.waiting ? k.muted : k.working, BUSY_DOTS),
           ),
       ];
+};
+
+/**
+ * A row's golems: the first ones drawn, the rest counted, with how many of them in each state on a hover.
+ * @param {readonly SessionOption[]} sessions
+ * @param {string} id what the count keeps its hover by, unique in the panel
+ * @param {Color} countColour
+ * @returns {NativeElement[]}
+ */
+const golemIcons = (sessions, id, countColour) => {
+  const { more, shown } = golemsShown(sessions);
+  return [
+    ...shown.map((session) =>
+      icon(ICON.golem, toneColour(toneOf(session.status))),
+    ),
+    ...(more.length
+      ? [
+          div()
+            .id(id)
+            .flex_none()
+            .tooltip(golemsMoreWords(more))
+            .child(text(`+${more.length}`, "mono", CHIP_ROW.text, countColour)),
+        ]
+      : []),
+  ];
 };
 
 /** @param {number} lane its middle, across the row */
@@ -125,8 +157,9 @@ export const graphCell = (row, lanes) => {
  * @param {Chip} chip
  * @param {boolean} current the branch of the checkout acted in
  * @param {SessionOption[]} [sessions] the AI sessions at work in the checkout that has it open
+ * @param {string} [id] what its golems' count keeps its hover by, unique in the panel
  */
-export const refChip = (chip, current, sessions = []) => {
+export const refChip = (chip, current, sessions = [], id = "") => {
   const k = tokens();
   /** @type {Record<Chip["kind"], Color>} */
   const edge = {
@@ -165,11 +198,7 @@ export const refChip = (chip, current, sessions = []) => {
         text("⌂", "mono", CHIP_ROW.text, current ? k.onAccent : k.muted),
       ),
     )
-    .children(
-      sessions.map((session) =>
-        icon(ICON.golem, toneColour(toneOf(session.status))),
-      ),
-    );
+    .children(golemIcons(sessions, id, current ? k.onAccent : k.muted));
 };
 
 /**
@@ -220,6 +249,7 @@ export const commitLine = ({
           chip.kind === CHIP.local && chip.worktree !== null
             ? sessionsAt(chip.worktree)
             : [],
+          `golems-${row.sha}-${chip.name}`,
         ),
       ),
     )
@@ -305,11 +335,7 @@ export const branchRow = ({
     .child(icon(ICON.branch, current ? k.accent : k.muted))
     .child(fill(name, "mono", 12, remote ? k.muted : k.fg))
     .children(busyDots(busy))
-    .children(
-      sessions.map((session) =>
-        icon(ICON.golem, toneColour(toneOf(session.status))),
-      ),
-    )
+    .children(golemIcons(sessions, `golems-branch-${name}`, k.muted))
     .when(worktree !== null, (el) =>
       el.child(
         div()
