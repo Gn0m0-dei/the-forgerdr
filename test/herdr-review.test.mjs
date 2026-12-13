@@ -3,6 +3,7 @@
 // Run: node --test test/herdr-review.test.mjs
 import { deepStrictEqual, strictEqual } from "node:assert";
 import { test } from "node:test";
+import { saveUnlessShift } from "../herdr/mods/forgerdr/input.js";
 import {
   ASK,
   closableReviewTab,
@@ -652,4 +653,69 @@ test("a line draws only what shows from where it is scrolled, so a minified file
   strictEqual(Math.round(shown.offset * 10) / 10, 3);
   deepStrictEqual(codeWindow("short", 0), { offset: 0, text: "short" });
   strictEqual(codeWindow("abcdef", 7.2 * 2).text, "cdef");
+});
+
+// A comment field as a Textarea leaves it once Enter has written its line break, before it reports the submit.
+/** @param {string} text @param {number} caret */
+const field = (text, caret) => {
+  let value = text;
+  let range = { end: caret, start: caret };
+  return {
+    /** @param {string} typed */
+    replace: (typed) => {
+      value = value.slice(0, range.start) + typed + value.slice(range.end);
+      const at = range.start + typed.length;
+      range = { end: at, start: at };
+    },
+    selected_range: () => range,
+    /** @param {{ start: number, end: number }} next */
+    set_selected_range: (next) => {
+      range = next;
+    },
+    value: () => value,
+  };
+};
+
+/** @param {ReturnType<typeof field>} state */
+const submitted = (state) => {
+  /** @type {{ cx: unknown, value: string }[]} */
+  const saved = [];
+  const submit = saveUnlessShift(state, (cx) => {
+    saved.push({ cx, value: state.value() });
+  });
+  return { saved, submit };
+};
+
+test("Enter saves a comment without the line break it wrote, mid-text too, and leaves the caret where it was", () => {
+  const cx = { id: "cx" };
+  const state = field("foo\nbar", 4);
+  const { saved, submit } = submitted(state);
+  submit({ shift: false }, cx);
+  deepStrictEqual(saved, [{ cx, value: "foobar" }]);
+  deepStrictEqual(state.selected_range(), { end: 3, start: 3 });
+});
+
+test("Enter on an empty comment field leaves it empty", () => {
+  const state = field("\n", 1);
+  const { saved, submit } = submitted(state);
+  submit({ shift: false }, {});
+  strictEqual(state.value(), "");
+  strictEqual(saved.length, 1);
+});
+
+test("an Enter that wrote no line break before the caret leaves the text alone and saves", () => {
+  const cx = { id: "cx" };
+  const state = field("foo", 0);
+  const { saved, submit } = submitted(state);
+  submit({}, cx);
+  deepStrictEqual(saved, [{ cx, value: "foo" }]);
+});
+
+test("Shift+Enter leaves the line break the field wrote and saves nothing", () => {
+  const state = field("foo\n", 4);
+  const { saved, submit } = submitted(state);
+  submit({ shift: true }, {});
+  strictEqual(state.value(), "foo\n");
+  deepStrictEqual(state.selected_range(), { end: 4, start: 4 });
+  deepStrictEqual(saved, []);
 });
