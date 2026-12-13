@@ -337,7 +337,6 @@ git -C "$sandbox/prod" update-ref refs/remotes/origin/master HEAD
 expect "with no main, the production branch is master" master "$(forge_production_branch "$sandbox/prod")"
 git -C "$sandbox/prod" update-ref refs/remotes/origin/main HEAD
 expect "main when there is one" main "$(forge_production_branch "$sandbox/prod")"
-# The kinds' bases: chore and release from develop, as feature and fix; hotfix from the production branch.
 git -C "$repo" update-ref refs/remotes/origin/develop origin/main
 plan_of() { bash "$bin/forge-worktree.sh" --plan --repo "$repo" --kind "$1" --title "$2" "$3" | jq -r '"\(.branch) \(.base)"'; }
 expect "a chore, from develop" "chore/#7-update-dependencies develop" "$(plan_of chore "Update dependencies" 7)"
@@ -552,12 +551,10 @@ git -C "$sandbox/wt/sub-embedded" commit -qam "bump vendor"
 expect "a submodule with its git folder inside is read too" '1 ["vendor"]' \
   "$(status_of bash "$bin/forge-worktree-remove.sh" "$sandbox/wt/sub-embedded") $(held sub-embedded)"
 bash "$bin/forge-worktree-remove.sh" --discard "$sandbox/wt/sub-embedded" >/dev/null
-# A submodule whose state git cannot tell is not a clean one either.
 with_submodule sub-unreadable
 printf 'not an index' > "$(git -C "$sandbox/wt/sub-unreadable/src/core" rev-parse --absolute-git-dir)/index"
 expect "a submodule whose status fails is refused" 1 "$(status_of forge_submodule_work "$sandbox/wt/sub-unreadable")"
 bash "$bin/forge-worktree-remove.sh" --discard "$sandbox/wt/sub-unreadable" >/dev/null 2>&1 || true
-# A submodule git cannot read is not a clean one.
 with_submodule sub-broken
 echo "not a git file" > "$sandbox/wt/sub-broken/src/core/.git"
 expect "a submodule git cannot read is refused" 1 "$(status_of bash "$bin/forge-worktree-remove.sh" "$sandbox/wt/sub-broken")"
@@ -612,7 +609,6 @@ expect "submodules that do not come leave the worktree, and a word" "yes false y
 expect "a repository with none says nothing of them" false \
   "$(bash "$bin/forge-worktree.sh" --repo "$repo" --no-agent --no-dev --kind feature --title "Plain" "" | jq -r .submodules)"
 
-# forge-prompt.sh: given nothing, it closes its tab.
 fakes_reset
 printf '\n' | in_herdr bash "$bin/forge-prompt.sh" review >/dev/null
 expect "the prompt tab closes when given nothing" yes "$(called hc kill t5)"

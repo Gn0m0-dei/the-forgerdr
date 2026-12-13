@@ -156,7 +156,6 @@ bash "$bin" remove >/dev/null
 expect "remove puts the user's line back" "$(jq -S . "$sandbox/original.json")" "$(jq -S . "$settings")"
 expect "and takes its copy" no "$([ -e "$XDG_DATA_HOME/forgerdr/forge-statusline.sh" ] && echo yes || echo no)"
 
-# Without a status line before, remove leaves none.
 printf '{"model":"opus"}\n' > "$settings"
 bash "$bin" install >/dev/null
 out="$(payload 1 "$later" 2 "$later" | bash -c "$ours")"

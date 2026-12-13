@@ -190,4 +190,9 @@ expect "a write in git that changes the code under a comment: one notice, on its
 f="$repo/new.js"
 printf '%s\n' 'const path = "x";' "${restating[@]}" > "$f"
 expect "a write of a file git does not track: five notices and how many more" "forgerdr comments: $f: line 2: repeats the code below: «read the file»; line 4: repeats the code below: «parse the text»; line 6: repeats the code below: «count the rows»; line 8: repeats the code below: «sort the rows»; line 10: repeats the code below: «print the rows» (2 more). $rule" "$(on_write "$f" | told)"
+
+# Vendored code keeps its authors' comments.
+expect "comment-check.sh --all over the repository's own code leaves no candidate" "" \
+  "$(cd "$root" && git ls-files -z -- bin hooks herdr test install.sh uninstall.sh ':!herdr/mods/forgerdr/vendor' |
+    xargs -0 bash "$hook" --all)"
 [ "$failures" -eq 0 ] || exit 1

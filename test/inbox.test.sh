@@ -264,7 +264,6 @@ expect "a request keeps when it came to the millisecond" "yes" \
   "$(jq -r --argjson before "$before_ms" --argjson after "$after_ms" 'if .created >= $before and .created <= $after then "yes" else "no \(.created)" end' "$inbox/$id.json")"
 answer "$id" '{"behavior":"deny"}'
 
-# Outside herdr, settling is nothing either.
 asking "$push"
 id="$(requests)"
 printf '%s' "$pushed" | bash "$hook" settle

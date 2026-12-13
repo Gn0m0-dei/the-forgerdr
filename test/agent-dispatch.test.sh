@@ -39,7 +39,6 @@ started() {
 }
 # The claude command line it ran, after the shell and env words.
 claude_line() { started | jq -r '(index("claude")) as $i | .[$i:] | join(" ")'; }
-# Each pane.split call as "pane direction".
 splits() { grep '"pane.split"' "$FAKE_CALLS" | while IFS= read -r c; do printf '%s %s\n' "$(printf '%s' "$c" | option_of --pane)" "$(printf '%s' "$c" | option_of --direction)"; done | paste -sd '|' -; }
 # A fresh session: no agent panes yet, its own pane back at 310x66.
 fresh() {
@@ -144,7 +143,6 @@ fresh
 expect "a pane the app cannot split leaves the agent in-process" "" "$(FAKE_SPLIT_FAILS=1 in_herdr decision general-purpose)"
 expect "and says why" yes "$(logged "could not open the agent's pane in its tab of agents")"
 
-# A session with no pane of its own starts its agents as sub-agents of its terminal.
 fresh
 expect "a session with no pane dispatches too" deny "$(in_sub decision general-purpose)"
 run="$(call_of hc run)"
@@ -188,7 +186,6 @@ expect "a trust prompt does not stop the dispatch" deny "$(in_herdr decision gen
 expect "it is accepted" yes "$(called hc keys t9 down enter)"
 expect "once" 1 "$(grep -c '"keys"' "$FAKE_CALLS")"
 
-# A terminal that ends before the agent is up: in-process, and the terminal is removed.
 fake_terminal t9 finished
 rm -f "$state/s1.terminals"
 fresh
@@ -202,7 +199,6 @@ fresh
 expect "hc failing to start it stays in-process" "" "$(FAKE_RUN_FAILS=1 in_sub decision general-purpose)"
 expect "and says why" yes "$(logged "hc could not start a terminal")"
 
-# isolation "worktree": a git worktree under .claude/worktrees, opened as a space; the agent is a pane of it.
 git init -q -b main "$sandbox/repo"
 git -C "$sandbox/repo" -c user.name=t -c user.email=t@example.invalid commit -q --allow-empty -m init
 fakes_reset
@@ -215,7 +211,6 @@ workdir="$(printf '%s' "$run" | option_of --cwd)"
 expect "working in the worktree" yes "$([[ "$workdir" == "$sandbox/repo/.claude/worktrees/agent-"* ]] && echo yes || echo "no: $workdir")"
 expect "told not to commit" yes "$(contains "$(claude_line)" "Do not commit")"
 
-# An isolated agent that does not come up: in-process, its worktree removed and its space closed.
 fake_terminal t9 finished
 fakes_reset
 expect "an isolated agent that ends before it starts stays in-process" "" "$(CWD="$sandbox/repo" FAKE_LS_MADE=1 in_herdr decision general-purpose worktree)"
@@ -224,7 +219,6 @@ expect "its worktree is removed" no "$([ -e "$made" ] && echo yes || echo no)"
 expect "and its space closed" yes "$(called herdr-app "do" space.close --id sp-new --confirmed true)"
 fake_terminal t9 live working
 
-# A terminal that cannot be ended is not run a second time in-process.
 fake_terminal t9 live
 fresh
 reason="$(FAKE_KILL_IGNORED=1 in_herdr call general-purpose | jq -r '.hookSpecificOutput | "\(.permissionDecision) \(.permissionDecisionReason)"')"
@@ -233,7 +227,6 @@ expect "and says why" yes "$(logged "reported nothing while it was awaited")"
 fake_terminal t9 live working
 unset FAKE_SPLIT_ADDRESS
 
-# hc starts a terminal but prints no address: it is ended by the agent's name.
 fresh
 printf '#!/usr/bin/env bash\nprintf "not json\\n"\n' > "$sandbox/hc-mute"
 chmod +x "$sandbox/hc-mute"
