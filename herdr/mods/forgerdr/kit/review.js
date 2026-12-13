@@ -667,6 +667,8 @@ export const statusBox = (status) => {
  * @property {number} comments
  * @property {boolean} open
  * @property {NativeElement} viewed its box to tick, a control
+ * @property {string} [cutStart] the path's element id, given to cut a long path at its start, so its file's name stays
+ *   in view, and show the whole path on hover, whose state the id keeps: stable, and unique in the copy
  */
 
 /** @param {FileHeaderProps} props */
@@ -678,6 +680,7 @@ export const fileHeader = ({
   comments,
   open,
   viewed,
+  cutStart = "",
 }) => {
   const k = tokens();
   return h_flex()
@@ -690,7 +693,11 @@ export const fileHeader = ({
     .border_color(k.line)
     .child(icon(open ? ICON.chevronDown : ICON.chevronRight, k.muted))
     .child(statusBox(status))
-    .child(fill(path, "mono", 13, k.fg))
+    .child(
+      fill(path, "mono", 13, k.fg).when(Boolean(cutStart), (el) =>
+        el.id(cutStart).text_ellipsis_start().tooltip(path),
+      ),
+    )
     .when(comments > 0, (el) =>
       el.child(text(`${comments} ✎`, "ui", 12, k.needs)),
     )
