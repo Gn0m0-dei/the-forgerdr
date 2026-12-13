@@ -26,14 +26,16 @@ import { MOD } from "../name.js";
 /** @typedef {import("../git-panel.js").NameOp} NameOp */
 /** @typedef {import("../git-panel.js").FailureLine} FailureLine */
 /** @typedef {import("../git-panel.js").FailureText} FailureText */
+/** @typedef {import("../git-panel.js").GitSubject} GitSubject */
 /** @typedef {import("./role.js").Role} Role */
 
 /**
  * What the dialog asks or tells: a yes to an order; a name for an operation on a subject (a commit, a branch), its
- * field filled in first with value; an operation that failed, with the argv of a terminal tab to run it in when origin
- * asked for credentials, in the checkout's folder and the space shown.
+ * field filled in first with value, its order acting on the row the menu was opened on; an operation that failed, with
+ * the argv of a terminal tab to run it in when origin asked for credentials, in the checkout's folder and the space
+ * shown.
  * @typedef {{ kind: "confirm", ask: Ask, order: Omit<GitOrder, "at"> }
- *   | { kind: "name", op: NameOp, subject: string, value: string, repo: string, top: string }
+ *   | { kind: "name", op: NameOp, subject: string, value: string, repo: string, top: string, on: GitSubject | null }
  *   | { kind: "failed", failure: FailureText, retry: string[], folder: string, space: string }} GitAskTarget
  */
 
@@ -154,6 +156,7 @@ export const gitAsk = (cx) => {
     pushOrder({
       ...nameOrder(given.op, given.subject, name),
       id: randomUUID(),
+      on: given.on,
       op: given.op,
       repo: given.repo,
       top: given.top,

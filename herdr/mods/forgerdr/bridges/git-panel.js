@@ -4,7 +4,12 @@
 // graph and a commit's diff, read by the panel; the orders the menu and the dialog leave, which the panel runs one at a
 // time, and what came of the last one; the repository picked by hand in each space.
 import { exec, setShared, shared, spaces, watchFolder, window } from "herdr";
-import { removesWorktree, restamped, splitOrders } from "../git-panel.js";
+import {
+  removesWorktree,
+  restamped,
+  splitOrders,
+  withRead,
+} from "../git-panel.js";
 import { withPick } from "../ide.js";
 import { ROOT } from "../name.js";
 import { logError } from "./log.js";
@@ -104,21 +109,31 @@ export const readShow = (repo, sha) => script(["show", repo, sha]);
  */
 const inTerminal = (args) => ["bash", "-c", IN_TERMINAL, SCRIPT, ...args];
 
-/**
- * What the session bar's copy last read of a repository, and when.
- * @typedef {{ at: number, refs: RepoRefs }} ReadRefs
- */
+/** @typedef {import("../git-panel.js").ReadRefs} ReadRefs */
 
 /** @returns {Record<string, ReadRefs>} by the repository's main checkout */
 export const readRefsByRepo = () =>
   // Only publishRefs writes the key, always as refs by repository.
   /** @type {Record<string, ReadRefs> | null} */ (shared(KEY.refs)) ?? {};
 
-/** @param {string} repo @param {RepoRefs} refs */
-const publishRefs = (repo, refs) => {
-  const kept = readRefsByRepo();
-  if (JSON.stringify(kept[repo]?.refs) === JSON.stringify(refs)) return;
-  setShared(KEY.refs, { ...kept, [repo]: { at: Date.now(), refs } });
+/** @param {string} repo @param {RepoRefs} refs @param {number} from when the read started */
+const publishRefs = (repo, refs, from) => {
+  const next = withRead(readRefsByRepo(), repo, refs, from, Date.now());
+  if (next !== null) setShared(KEY.refs, next);
+};
+
+/**
+ * Reads a repository's refs at once and publishes them, so the panel shows what an operation did without waiting for
+ * the session bar's copy, which reads again only after a pause as long as five of its reads. Never throws.
+ * @param {string} repo
+ */
+export const refreshRefs = async (repo) => {
+  const from = Date.now();
+  try {
+    publishRefs(repo, await readRefs(repo), from);
+  } catch (error) {
+    logError(`the refs of ${repo} could not be read`, error);
+  }
 };
 
 /**
@@ -189,10 +204,14 @@ export const readRefsAsk = () => {
   return typeof at === "number" ? at : 0;
 };
 
+/** An order as it is kept: one an older build left names no row. @typedef {Omit<GitOrder, "on"> & Partial<Pick<GitOrder, "on">>} KeptOrder */
+
 /** @returns {GitOrder[]} the orders waiting, the oldest first */
-const readOrders = () =>
+export const readOrders = () => {
   // Only pushOrder and takeOrder write the key, always as a list of orders.
-  /** @type {GitOrder[] | null} */ (shared(KEY.orders)) ?? [];
+  const kept = /** @type {KeptOrder[] | null} */ (shared(KEY.orders)) ?? [];
+  return kept.map((order) => ({ ...order, on: order.on ?? null }));
+};
 
 /**
  * Leaves an order for the panel, stamped with when.
@@ -352,8 +371,9 @@ export const followRepos = (cx, reposNow) => {
       const repos = reposNow();
       const started = Date.now();
       for (const repo of repos) {
+        const from = Date.now();
         try {
-          publishRefs(repo, await readRefs(repo));
+          publishRefs(repo, await readRefs(repo), from);
         } catch (error) {
           logError(`the refs of ${repo} could not be read`, error);
         }

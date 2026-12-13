@@ -3,8 +3,9 @@
 // several repositories, a list to pick the one shown, which follows the shown space until one is picked by hand there.
 // A click on a commit shows its files and its diff below; one on a branch goes to its commit. A right click opens what
 // applies there (roles/git-menu.js), which leaves orders this copy runs one at a time, in the checkout acted in: the
-// shown space's. When an operation stops on conflicts, a strip lists the files, each with its own menu, and offers to
-// send them all to an AI session, to continue once none is left, or to abort.
+// shown space's. While an order runs or waits, the row it changes shows dots, in the column and in the graph; one with
+// no row the panel holds waits in the head. When an operation stops on conflicts, a strip lists the files, each with
+// its own menu, and offers to send them all to an AI session, to continue once none is left, or to abort.
 // The session bar's copy reads the refs and fetches origin (bridges/git-panel.js); this copy reads the graph in batches
 // of commits as the list nears its end, and lays out the rows in tasks: a long history takes longer than a render.
 // biome-ignore lint/style/useNodejsImportProtocol: the herdr runtime names its module "crypto", not "node:crypto"
@@ -30,9 +31,11 @@ import {
   readFetched,
   readGitPicks,
   readGraph,
+  readOrders,
   readRefsByRepo,
   readResult,
   readShow,
+  refreshRefs,
   restampOrders,
   runOrder,
   takeOrder,
@@ -61,12 +64,16 @@ import { counted } from "../format.js";
 import {
   actingCheckout,
   aheadBehind,
+  busyOf,
+  busyRows,
+  busyWords,
   COLUMN,
   COLUMN_ROW,
   checkoutItem,
   chipsBySha,
   columnRows,
   commitAge,
+  commitSubjects,
   conflictsPrompt,
   detailRows,
   failureText,
@@ -82,6 +89,7 @@ import {
   sessionsAt,
   splitWidth,
   storedSplit,
+  subjectOf,
   TARGET,
 } from "../git-panel.js";
 import { KEY_BUTTON, keyButton } from "../kit/buttons.js";
@@ -118,9 +126,12 @@ import { openGitMenu, performGitAction } from "./git-menu.js";
 /** @typedef {import("gpui-kit").Context} Context */
 /** @typedef {import("gpui-kit").NativeElement} NativeElement */
 /** @typedef {import("../changes.js").SessionOption} SessionOption */
+/** @typedef {import("../git-panel.js").Busy} Busy */
+/** @typedef {import("../git-panel.js").BusyRows} BusyRows */
 /** @typedef {import("../git-panel.js").ColumnKind} ColumnKind */
 /** @typedef {import("../git-panel.js").ColumnRow} ColumnRow */
 /** @typedef {import("../git-panel.js").ColumnRowFields} ColumnRowFields */
+/** @typedef {import("../git-panel.js").GitOrder} GitOrder */
 /** @typedef {import("../git-panel.js").GitTarget} GitTarget */
 /** @typedef {import("../git-panel.js").GraphCommit} GraphCommit */
 /** @typedef {import("../git-panel.js").GraphRow} GraphRow */
@@ -128,6 +139,7 @@ import { openGitMenu, performGitAction } from "./git-menu.js";
 /** @typedef {import("../git-panel.js").RepoOption} RepoOption */
 /** @typedef {import("../git-panel.js").RepoRefs} RepoRefs */
 /** @typedef {import("../git-panel.js").DetailRow} DetailRow */
+/** @typedef {import("../kit/git-panel.js").RowBusy} RowBusy */
 /** @typedef {import("./role.js").Role} Role */
 
 const LIST = Object.freeze({
@@ -159,6 +171,14 @@ const PANEL_BORDER = 2;
  */
 const workingIn = (sessions) =>
   sessions.find(({ status }) => AT_WORK.has(status))?.title ?? null;
+
+/**
+ * The order at a row, under the id its dots keep their hover by.
+ * @param {Busy | null} at
+ * @param {string} id unique in the panel, from the row's data
+ * @returns {RowBusy | null}
+ */
+const busyAt = (at, id) => (at === null ? null : { ...at, id });
 
 /**
  * The shown forge's repository as the panel shows it: its refs as the session bar's copy read them, and when.
@@ -301,7 +321,8 @@ export const gitPanel = (cx) => {
     columnWidth = shownColumn();
     store(STORE.column, String(Math.round(columnWidth)));
   };
-  let running = "";
+  /** @type {GitOrder | null} */
+  let running = null;
   let width = 0;
   let height = 0;
   const search = InputState.new({ placeholder: "Search the repositories…" });
@@ -431,7 +452,7 @@ export const gitPanel = (cx) => {
    * @param {Context} cx
    */
   const runNext = (cx) => {
-    if (running !== "") return;
+    if (running !== null) return;
     // Off the list before it runs: through a reload or a restart it never runs twice.
     const { order, stale } = takeOrder();
     if (stale.length) {
@@ -440,16 +461,17 @@ export const gitPanel = (cx) => {
       cx.notify();
     }
     if (order === null) return;
-    running = order.label;
+    running = order;
     publishResult(null);
     // The space shown as it starts: a terminal for credentials opens there, wherever the human is when it ends.
     const space = shownNow()?.forge.shown ?? "";
     cx.spawn(async (task) => {
       const result = await runOrder(order);
+      // The order keeps its row busy until the refs read after it are in, so the panel shows what it did as it lets go.
+      await refreshRefs(order.repo);
       restampOrders();
       publishResult(result);
-      running = "";
-      askRefs();
+      running = null;
       // What could not be done says why in a dialog, never in the panel's head, which a long answer would take over.
       if (!result.ok)
         openGitAsk({
@@ -479,7 +501,8 @@ export const gitPanel = (cx) => {
       graph.key,
       graph.rows.length,
       readResult()?.id ?? "",
-      running,
+      running?.id ?? "",
+      readOrders().map(({ id }) => id),
       readFetched()[now?.repo ?? ""]?.at ?? 0,
       readAgents().map(({ address, status }) => `${address}:${status}`),
     ]);
@@ -757,9 +780,11 @@ export const gitPanel = (cx) => {
 
   /**
    * @param {Shown} shown
+   * @param {BusyRows} busy
    */
-  const header = (shown) => {
+  const header = (shown, busy) => {
     const k = tokens();
+    const doing = running === null ? "" : running.label;
     const result = readResult();
     const fetched = readFetched()[shown.repo];
     const option = shown.options.find(({ repo }) => repo === shown.repo);
@@ -899,10 +924,15 @@ export const gitPanel = (cx) => {
             ),
         ),
       )
-      .when(running !== "", (el) =>
-        el.child(text(`${running}…`, "ui", 12, k.muted)),
+      .when(doing !== "", (el) =>
+        el.child(text(`${doing}…`, "ui", 12, k.muted)),
       )
-      .when(result?.ok === true && running === "", (el) =>
+      .children(
+        busy.head
+          .filter(({ waiting }) => waiting)
+          .map((one) => text(busyWords(one), "ui", 12, k.muted)),
+      )
+      .when(result?.ok === true && running === null, (el) =>
         el.child(
           outcome(
             `${result?.message ?? ""}: done`,
@@ -959,6 +989,7 @@ export const gitPanel = (cx) => {
       args: [],
       id: randomUUID(),
       label,
+      on: null,
       op,
       repo: shown.repo,
       top: shown.acting.top,
@@ -1106,17 +1137,19 @@ export const gitPanel = (cx) => {
   /**
    * @param {Shown} shown
    * @param {Map<string, SessionOption[]>} sessions by checkout folder
+   * @param {BusyRows} busy
    */
-  const column = (shown, sessions) => {
+  const column = (shown, sessions, busy) => {
     const k = tokens();
     /** @param {NativeElement} piece @param {number} height */
     const pointed = (piece, height) =>
       div().w_full().h(height).cursor_pointer().child(piece);
-    /** Each row of the column drawn by its kind. @type {{ readonly [K in ColumnKind]: (row: ColumnRowFields[K] & { key: string }) => NativeElement }} */
+    /** Each row of the column drawn by its kind, with the order at it. @type {{ readonly [K in ColumnKind]: (row: ColumnRowFields[K] & { key: string }, at: RowBusy | null) => NativeElement }} */
     const DRAW = {
-      branch: ({ branch, key }) =>
+      branch: ({ branch, key }, at) =>
         pointed(
           branchRow({
+            busy: at,
             current: branch.name === shown.acting.branch,
             mark: aheadBehind(branch),
             name: branch.name,
@@ -1131,9 +1164,10 @@ export const gitPanel = (cx) => {
           }),
           COLUMN_ROW.item,
         ),
-      remote: ({ key, ref }) =>
+      remote: ({ key, ref }, at) =>
         pointed(
           branchRow({
+            busy: at,
             current: false,
             mark: "",
             name: ref.name,
@@ -1146,9 +1180,10 @@ export const gitPanel = (cx) => {
         ),
       section: ({ count, label, open }) =>
         pointed(sectionHead(label, count, open), COLUMN_ROW.section),
-      stash: ({ key, stash }) =>
+      stash: ({ key, stash }, at) =>
         pointed(
           stashRow({
+            busy: at,
             message: stash.message,
             picked: key === picked,
             ref: stash.ref,
@@ -1160,7 +1195,14 @@ export const gitPanel = (cx) => {
      * @template {ColumnKind} K
      * @param {{ kind: K, key: string } & ColumnRowFields[K]} row
      */
-    const draw = (row) => DRAW[row.kind](row);
+    const draw = (row) => {
+      const target = columnTarget(row);
+      const on = target === null ? null : subjectOf(target);
+      return DRAW[row.kind](
+        row,
+        on === null ? null : busyAt(busyOf(busy, [on]), `busy-${row.key}`),
+      );
+    };
     const rows = laid.rows;
     /** @param {import("gpui-kit").MouseButtonEvent} event the row the pointer pressed */
     const columnRowAt = (event) =>
@@ -1230,8 +1272,9 @@ export const gitPanel = (cx) => {
   /**
    * @param {Shown} shown
    * @param {Map<string, SessionOption[]>} sessions
+   * @param {BusyRows} busy
    */
-  const graphList = (shown, sessions) => {
+  const graphList = (shown, sessions, busy) => {
     const k = tokens();
     const now = Date.now();
     // Another repository's graph, still drawn while this one's is read, would take clicks for commits it does not hold.
@@ -1299,6 +1342,16 @@ export const gitPanel = (cx) => {
                       age:
                         commit === undefined ? "" : commitAge(commit.at, now),
                       author: commit?.author ?? "",
+                      busy: busyAt(
+                        busyOf(
+                          busy,
+                          commitSubjects(
+                            row.sha,
+                            laid.chips.get(row.sha) ?? [],
+                          ),
+                        ),
+                        `busy-${row.sha}`,
+                      ),
                       chips: laid.chips.get(row.sha) ?? [],
                       current: shown.acting.branch,
                       lanes,
@@ -1549,8 +1602,14 @@ export const gitPanel = (cx) => {
       ),
     );
     const below = detailPane();
+    const busy = busyRows(running, readOrders(), {
+      // Only this repository's graph: another's may still be in memory while this one's is read.
+      commits: graph.repo === shown.repo ? graph.commits : [],
+      refs: shown.refs,
+      repo: shown.repo,
+    });
     return root
-      .child(header(shown))
+      .child(header(shown, busy))
       .children(strip === null ? [] : [strip])
       .child(
         h_flex()
@@ -1571,7 +1630,7 @@ export const gitPanel = (cx) => {
             cx.notify();
           })
           .on_window_mouse_up("left", () => endDrag())
-          .child(graphList(shown, sessions))
+          .child(graphList(shown, sessions, busy))
           .child(
             div()
               .id("git-split")
@@ -1587,7 +1646,7 @@ export const gitPanel = (cx) => {
                   SPLIT.grip - (event.local_position?.x ?? 0) / zoomOf();
               }),
           )
-          .child(column(shown, sessions)),
+          .child(column(shown, sessions, busy)),
       )
       .children(below === null ? [] : [below]);
   };

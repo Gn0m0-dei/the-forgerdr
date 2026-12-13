@@ -151,15 +151,15 @@ const removeWorktreeAt = (repo, top) => {
 
 /** What an action does, by its kind, in a repository. @type {{ readonly [K in ActionKind]: (action: GitActionFields[K], repo: string) => Promise<void> | void }} */
 const ACT = {
-  [ACTION.command]: ({ ask, command }, repo) => {
-    const order = { ...command, id: randomUUID(), repo };
+  [ACTION.command]: ({ ask, command, on }, repo) => {
+    const order = { ...command, id: randomUUID(), on, repo };
     if (ask === null) pushOrder(order);
     else openGitAsk({ ask, kind: "confirm", order });
   },
   [ACTION.editor]: ({ editor, path }) => openInEditor(editor, path),
   [ACTION.ide]: ({ path, top }) => openInIde(top, path),
-  [ACTION.name]: ({ op, subject, top, value }, repo) => {
-    openGitAsk({ kind: "name", op, repo, subject, top, value });
+  [ACTION.name]: ({ on, op, subject, top, value }, repo) => {
+    openGitAsk({ kind: "name", on, op, repo, subject, top, value });
   },
   [ACTION.remove]: ({ top }, repo) => {
     removeWorktreeAt(repo, top);
@@ -171,7 +171,7 @@ const ACT = {
 };
 
 /**
- * Does what a menu item does: from the menu, and from a double click in the panel's column.
+ * Does what a menu item does: from the menu, and from a double click in the panel.
  * @template {ActionKind} K
  * @param {{ kind: K } & GitActionFields[K]} action
  * @param {string} repo its main checkout's folder

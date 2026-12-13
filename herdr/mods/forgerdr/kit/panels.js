@@ -1,7 +1,7 @@
 import { h_flex, v_flex } from "gpui-base";
 import { div } from "gpui-kit";
 import { agentChip, tag } from "./chips.js";
-import { SIGN, sign } from "./motion.js";
+import { SIGN, sign, workingDots } from "./motion.js";
 import { gnome, ICON, icon, MOOD } from "./sprites.js";
 import { fill, text, wrapped } from "./text.js";
 import { BRAND, motionOn, TONE, tokens, toneColour } from "./tokens.js";
@@ -230,9 +230,6 @@ export const emptyState = ({ caption, title, sub, look = {}, action }) => {
     );
 };
 
-// The dots after a thinking gnome's words, a frame each, natively stepped.
-const THINKING = Object.freeze({ dots: ["", ".", "..", "..."], ms: 450 });
-
 /**
  * @typedef {object} ThinkingProps
  * @property {string} caption
@@ -248,7 +245,6 @@ const THINKING = Object.freeze({ dots: ["", ".", "..", "..."], ms: 450 });
  */
 export const thinkingState = ({ caption, title, sub, look = {} }) => {
   const k = tokens();
-  const dots = text("...", "ui", 16, k.fg).w(28);
   return v_flex()
     .size_full()
     .gap(12)
@@ -273,13 +269,7 @@ export const thinkingState = ({ caption, title, sub, look = {} }) => {
           h_flex()
             .items_end()
             .child(text(title, "ui", 16, k.fg))
-            .child(
-              motionOn()
-                ? text("", "ui", 16, k.fg)
-                    .w(28)
-                    .frames(THINKING.dots, THINKING.ms)
-                : dots,
-            ),
+            .child(workingDots(16, k.fg, 28)),
         )
         .child(text(sub, "ui", 12, k.muted)),
     );

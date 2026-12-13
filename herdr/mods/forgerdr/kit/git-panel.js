@@ -1,9 +1,11 @@
 // The Git panel's own pieces: a commit's row with its lanes drawn as lines and curves (one path per colour, as GPUI
 // paints a path in one colour), the chips of its branches and tags, the heads its column folds under, a branch, a
-// stash and a file in conflict. Plain values in, an element out; the role makes them controls.
+// stash, a file in conflict, and the dots of a row an order is at. Plain values in, an element out; the role makes them
+// controls.
 import { h_flex, v_flex } from "gpui-base";
 import { div, PathBuilder } from "gpui-kit";
-import { CHIP, CHIP_ROW, GRAPH } from "../git-panel.js";
+import { busyWords, CHIP, CHIP_ROW, GRAPH } from "../git-panel.js";
+import { workingDots } from "./motion.js";
 import { ICON, icon } from "./sprites.js";
 import { fill, text } from "./text.js";
 import { FONT, NONE, tokens, toneColour, toneOf } from "./tokens.js";
@@ -11,6 +13,8 @@ import { FONT, NONE, tokens, toneColour, toneOf } from "./tokens.js";
 /** @typedef {import("gpui-kit").Color} Color */
 /** @typedef {import("gpui-kit").NativeElement} NativeElement */
 /** @typedef {import("../changes.js").SessionOption} SessionOption */
+/** @typedef {import("../git-panel.js").Busy} Busy */
+/** The order at a row, with the id its dots keep their hover by, unique in the panel. @typedef {Busy & { id: string }} RowBusy */
 /** @typedef {import("../git-panel.js").Chip} Chip */
 /** @typedef {import("../git-panel.js").GraphRow} GraphRow */
 /** @typedef {import("../git-panel.js").Segment} Segment */
@@ -18,9 +22,29 @@ import { FONT, NONE, tokens, toneColour, toneOf } from "./tokens.js";
 // A commit's dot, and the width of its lines.
 const DOT = 10;
 const STROKE = 2;
-// The widths of a row's author and age.
+// The widths of a row's author and age, and the room a busy row's dots step in.
 const AUTHOR = 96;
 const AGE = 36;
+const BUSY_DOTS = 20;
+
+/**
+ * The dots of a row an order of the panel acts on: lit while it runs, quiet while it waits; what it is, on a hover.
+ * @param {RowBusy | null} busy
+ */
+const busyDots = (busy) => {
+  const k = tokens();
+  return busy === null
+    ? []
+    : [
+        div()
+          .id(busy.id)
+          .flex_none()
+          .tooltip(busyWords(busy))
+          .child(
+            workingDots(12, busy.waiting ? k.muted : k.working, BUSY_DOTS),
+          ),
+      ];
+};
 
 /** @param {number} lane its middle, across the row */
 const laneX = (lane) => lane * GRAPH.lane + GRAPH.lane / 2;
@@ -159,6 +183,7 @@ export const refChip = (chip, current, sessions = []) => {
  * @property {string} author
  * @property {string} age commitAge's
  * @property {boolean} selected its diff shows below
+ * @property {RowBusy | null} [busy] the order at its commit or one of its branches, running or waiting
  */
 
 /**
@@ -175,6 +200,7 @@ export const commitLine = ({
   author,
   age,
   selected,
+  busy = null,
 }) => {
   const k = tokens();
   return h_flex()
@@ -197,6 +223,7 @@ export const commitLine = ({
         ),
       ),
     )
+    .children(busyDots(busy))
     .child(fill(subject, "ui", 12, k.fg))
     .child(
       div()
@@ -248,6 +275,7 @@ export const sectionHead = (label, count, open) => {
  * @property {boolean} current the checkout acted in's: its icon lit
  * @property {boolean} remote origin's
  * @property {boolean} [picked] the row the human clicked last: lit as a selection
+ * @property {RowBusy | null} [busy] the order at it, running or waiting
  */
 
 /**
@@ -263,6 +291,7 @@ export const branchRow = ({
   current,
   remote,
   picked = false,
+  busy = null,
 }) => {
   const k = tokens();
   return h_flex()
@@ -275,6 +304,7 @@ export const branchRow = ({
     .bg(picked ? k.selected : NONE)
     .child(icon(ICON.branch, current ? k.accent : k.muted))
     .child(fill(name, "mono", 12, remote ? k.muted : k.fg))
+    .children(busyDots(busy))
     .children(
       sessions.map((session) =>
         icon(ICON.golem, toneColour(toneOf(session.status))),
@@ -300,13 +330,14 @@ export const branchRow = ({
  * @property {string} ref its place
  * @property {string} message what git says of it
  * @property {boolean} [picked] the row the human clicked last: lit as a selection
+ * @property {RowBusy | null} [busy] the order at it, running or waiting
  */
 
 /**
  * A stash in the column: its ref and what git says of it.
  * @param {StashRowProps} props
  */
-export const stashRow = ({ ref, message, picked = false }) => {
+export const stashRow = ({ ref, message, picked = false, busy = null }) => {
   const k = tokens();
   return h_flex()
     .w_full()
@@ -317,7 +348,8 @@ export const stashRow = ({ ref, message, picked = false }) => {
     .pr(8)
     .bg(picked ? k.selected : NONE)
     .child(text(ref, "mono", 11, k.muted))
-    .child(fill(message, "ui", 11, k.fg));
+    .child(fill(message, "ui", 11, k.fg))
+    .children(busyDots(busy));
 };
 
 /**

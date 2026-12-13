@@ -853,6 +853,13 @@ const GALLERY_CHIPS = {
   t: [{ kind: CHIP.local, name: "topic", worktree: "/r/api-topic" }],
 };
 
+// The sample's queue in the graph, by the commit each order marks: topic pushed, main pulled after it.
+/** @type {Record<string, import("../kit/git-panel.js").RowBusy>} */
+const GALLERY_BUSY = {
+  m: { id: "busy-m", label: "Pull main", waiting: true },
+  t: { id: "busy-t", label: "Push topic", waiting: false },
+};
+
 /** @type {import("../changes.js").SessionOption[]} */
 const GALLERY_SESSIONS = [
   {
@@ -875,6 +882,7 @@ const gitPieces = () =>
           commitLine({
             age: ["2h", "3h", "1d", "1d", "2d", "3w"][index] ?? "",
             author: "Gn0m0-dei",
+            busy: GALLERY_BUSY[graphRow.sha] ?? null,
             chips: GALLERY_CHIPS[graphRow.sha] ?? [],
             current: "main",
             lanes: 3,
@@ -892,6 +900,7 @@ const gitPieces = () =>
       .child(sectionHead("Local", 3, true))
       .child(
         branchRow({
+          busy: { id: "busy-branch:main", label: "Pull main", waiting: true },
           current: true,
           mark: "↓2 ↑1",
           name: "main",
@@ -902,6 +911,11 @@ const gitPieces = () =>
       )
       .child(
         branchRow({
+          busy: {
+            id: "busy-branch:topic",
+            label: "Push topic",
+            waiting: false,
+          },
           current: false,
           mark: "",
           name: "topic",
@@ -914,6 +928,11 @@ const gitPieces = () =>
       .child(sectionHead("Stashes", 1, true))
       .child(
         stashRow({
+          busy: {
+            id: "busy-stash:s1",
+            label: "Apply stash@{0}",
+            waiting: true,
+          },
           message: "WIP on main: 1a2b3c4 fix the header",
           ref: "stash@{0}",
         }),
