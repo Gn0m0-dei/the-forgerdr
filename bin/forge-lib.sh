@@ -308,6 +308,47 @@ forge_openspec() {
   fi
 }
 
+# What in a folder keeps OpenSpec from working with it in a spec mode, a line each, tab-separated: the kind
+# (integration, outside or ignored), the path, what is wrong and the fix. Looks in the folder and in each repository
+# below it, or in the repository it is in. Prints nothing when all is well, and never fails: file and git checks alone,
+# cheap enough for every session start.
+forge_openspec_notes() {
+  local dir mode="${2:-}" repo ignored
+  command -v git >/dev/null 2>&1 || return 0
+  dir="$(cd "$1" 2>/dev/null && pwd -P)" || return 0
+  if ! git -C "$dir" rev-parse --show-toplevel >/dev/null 2>&1; then
+    forge_openspec_integration "$dir"
+    if [ "$mode" = openspec ] && [ -d "$dir/openspec" ] && [ ! -e "$dir/openspec/.git" ] && [ ! -e "$dir/.git" ]; then
+      printf 'outside\t%s\t%s\t%s\n' "$dir/openspec" "an openspec/ in a folder that is no repository: nothing commits it" \
+        "move it into a new folder made a store (openspec store setup <id> --path <new folder>; not this folder, which would hide the repositories below it), or pick a store in Forge mode, and set the mode openspec:<id>; or move it into the repository that keeps the specs"
+    fi
+  fi
+  while IFS= read -r repo; do
+    forge_openspec_integration "$repo"
+    [ "$mode" = openspec ] && [ -d "$repo/openspec" ] || continue
+    # The folder whole, and where the archive at ship writes, so ignoring only a part of it is told too.
+    ignored="$(git -C "$repo" check-ignore --no-index openspec/ openspec/specs/ openspec/changes/archive/ 2>/dev/null)" || continue
+    ignored="$repo/${ignored%%$'\n'*}"
+    printf 'ignored\t%s\t%s\t%s\n' "${ignored%/}" "git ignores it: the change archived at ship never reaches the pull request" \
+      "keep the specs in a store (the mode openspec:<store>), or stop ignoring it (git check-ignore -v names the rule)"
+  done < <(forge_detect_repos "$dir")
+  return 0
+}
+
+# The integration line of forge_openspec_notes for one folder.
+forge_openspec_integration() {
+  local found="" skill commands
+  for skill in "$1"/.claude/skills/openspec-*/; do
+    [ ! -d "$skill" ] || { found=".claude/skills/openspec-*"; break; }
+  done
+  for commands in opsx openspec; do
+    [ ! -d "$1/.claude/commands/$commands" ] || found="${found:+$found, }.claude/commands/$commands/"
+  done
+  [ -z "$found" ] || printf 'integration\t%s\t%s\t%s\n' "$1/.claude" \
+    "OpenSpec's own Claude integration ($found): its skills and commands compete with forgerdr's spec flow" \
+    "remove $found: forgerdr is the Claude integration (openspec init --tools none sets up no tool)"
+}
+
 # Branch for a work item: <kind>/EXT-<id>-<slug> for an item of an external backlog (fifth argument "external"),
 # else <kind>/AB<id>-<slug> when the workspace's spec mode is azure (the azdospec convention, so /azdo:apply finds
 # the branch it expects), else <kind>/#<id>-<slug>.

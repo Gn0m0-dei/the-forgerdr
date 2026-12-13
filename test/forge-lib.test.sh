@@ -218,6 +218,59 @@ expect "detect repos children" "$sandbox/workspace/back
 $sandbox/workspace/front" "$(forge_detect_repos "$sandbox/workspace")"
 expect "detect repos self" "$(cd "$sandbox/lonely" && pwd -P)" "$(forge_detect_repos "$sandbox/lonely")"
 
+specs="$sandbox/specs"
+mkdir -p "$specs/.claude/skills/openspec-explore" "$specs/openspec" "$specs/notes"
+for name in web api docs plans kept legacy; do git init -q "$specs/$name"; done
+mkdir -p "$specs/web/.claude/skills/openspec-propose" "$specs/web/.claude/skills/web-rules" "$specs/api/.claude/commands/opsx" \
+  "$specs/docs/openspec/specs" "$specs/plans/openspec" "$specs/kept/openspec/specs" "$specs/legacy/.claude/commands/openspec"
+printf 'openspec/\n' > "$specs/docs/.gitignore"
+printf 'openspec/changes/\n' > "$specs/plans/.gitignore"
+touch "$specs/kept/openspec/specs/.gitkeep"
+git -C "$specs/kept" add openspec && git -C "$specs/kept" -c user.email=t@t -c user.name=t commit -qm specs
+printf 'openspec/\n' > "$specs/kept/.gitignore"
+notes() { forge_openspec_notes "$1" "$2" | cut -f1,2; }
+expect "in chat, OpenSpec's Claude integration alone, in the folder and in each repository" "integration	$specs/.claude
+integration	$specs/api/.claude
+integration	$specs/legacy/.claude
+integration	$specs/web/.claude" "$(notes "$specs" chat)"
+expect "in openspec, an openspec/ outside any repository and every one git ignores too" "integration	$specs/.claude
+outside	$specs/openspec
+integration	$specs/api/.claude
+ignored	$specs/docs/openspec
+ignored	$specs/kept/openspec
+integration	$specs/legacy/.claude
+ignored	$specs/plans/openspec/changes/archive
+integration	$specs/web/.claude" "$(notes "$specs" openspec)"
+expect "in a store, no repository's openspec/ is used" "$(notes "$specs" chat)" "$(notes "$specs" openspec:team-plans)"
+expect "with no mode, as in chat, never failing" "$(notes "$specs" chat)|0" \
+  "$(forge_openspec_notes "$specs" 2>&1 | cut -f1,2)|$(forge_openspec_notes "$specs" >/dev/null 2>&1; echo $?)"
+expect "OpenSpec 0.x's commands are its integration too" "OpenSpec's own Claude integration (.claude/commands/openspec/): its skills and commands compete with forgerdr's spec flow" \
+  "$(forge_openspec_notes "$specs/legacy" chat | cut -f3)"
+expect "every line has its four fields, none empty" "" \
+  "$(forge_openspec_notes "$specs" openspec | awk -F'\t' 'NF != 4 || $1 == "" || $2 == "" || $3 == "" || $4 == ""')"
+expect "a single repository, on its own" "ignored	$specs/docs/openspec" "$(notes "$specs/docs" openspec)"
+expect "and from a folder inside it" "integration	$specs/web/.claude" "$(notes "$specs/web/.claude/skills" openspec)"
+mkdir -p "$sandbox/tidy/shop/openspec/specs"
+git init -q "$sandbox/tidy/shop"
+expect "a folder where all is well says nothing" "" "$(forge_openspec_notes "$sandbox/tidy" openspec)"
+git init -q "$sandbox/tidy/openspec"
+expect "nor one whose openspec/ is a repository of its own" "" "$(forge_openspec_notes "$sandbox/tidy" openspec)"
+# Git's own test switch for a repository of another user, which it refuses to read (safe.directory).
+expect "nor a repository git refuses to read" "" "$(GIT_TEST_ASSUME_DIFFERENT_OWNER=1 forge_openspec_notes "$sandbox/tidy/shop" openspec)"
+mkdir -p "$sandbox/odd/web app/.claude/skills/openspec-propose" "$sandbox/odd/web app/openspec" "$sandbox/odd/[old] work/.claude/skills/openspec-explore"
+git init -q "$sandbox/odd/web app"
+git init -q "$sandbox/odd/[old] work"
+printf 'openspec/\n' > "$sandbox/odd/web app/.gitignore"
+ln -s "$sandbox/odd" "$sandbox/odd link"
+expect "repositories with spaces and brackets in their names, through a symlink, by their real paths" "integration	$sandbox/odd/[old] work/.claude
+integration	$sandbox/odd/web app/.claude
+ignored	$sandbox/odd/web app/openspec" "$(notes "$sandbox/odd link" openspec)"
+expect "a folder that is not there says nothing and never fails" "|0" \
+  "$(forge_openspec_notes "$sandbox/nowhere" openspec)|$(forge_openspec_notes "$sandbox/nowhere" openspec >/dev/null; echo $?)"
+# hash -r, or a PATH given for one call leaves git where the shell already found it.
+expect "nor with no git" "|0" \
+  "$(hash -r; PATH="$sandbox/nowhere" forge_openspec_notes "$specs" openspec)|$(hash -r; PATH="$sandbox/nowhere" forge_openspec_notes "$specs" openspec; echo $?)"
+
 printf '{"scripts":{"dev":"next dev"}}' > "$sandbox/workspace/front/package.json"
 touch "$sandbox/workspace/front/pnpm-lock.yaml"
 expect "dev command pnpm" "pnpm dev" "$(forge_dev_command "$sandbox/workspace/front")"

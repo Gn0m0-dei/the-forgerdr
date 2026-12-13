@@ -45,7 +45,7 @@ The desktop app (`herdr-app`) shows spaces, tabs and panes; herdr-core (`hc`) ru
 | `azure`: azdospec plugin | `claude plugin list` shows `azdo@azdospec` | recommend `claude plugin marketplace add Gn0m0-dei/azdospec && claude plugin install azdo@azdospec`, then `/azdo:init` in the project; without it forgerdr uses its own `az` commands |
 | `openspec`: CLI | `openspec --version` | required in the `openspec` modes: `npm install -g @fission-ai/openspec` |
 | `openspec:<store>`: store | `openspec store list --json` lists it | `openspec store register <path>` on the store's checkout |
-| `openspec`: repository initialized | `openspec/` exists in the repository | propose `openspec init --tools claude` on the base branch; the user commits it |
+| `openspec`: repository initialized | `openspec/` exists in the repository | propose `openspec init --tools none` on the base branch; the user commits it |
 
 ## Sign-ins (the user runs them)
 
