@@ -65,4 +65,4 @@ On the website: [getting started](https://gn0m0-dei.github.io/the-forgerdr/docs/
 
 ## License
 
-MIT.
+MIT. The herdr app's mod ships third-party code: [Prism](https://prismjs.com)'s grammars through [refractor](https://github.com/wooorm/refractor), both MIT, with their licences in [herdr/mods/forgerdr/vendor/prism](herdr/mods/forgerdr/vendor/prism).

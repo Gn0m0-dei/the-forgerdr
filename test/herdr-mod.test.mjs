@@ -4577,12 +4577,13 @@ test("the log keeps its last lines, the newest last", () => {
   strictEqual(lines.at(-1), "newest");
 });
 
-test("the mod logs its errors through bridges/log.js alone, so every one reaches its log file", () => {
+test("the mod logs its errors through bridges/log.js alone, so every one reaches its log file; vendored code aside", () => {
   const mod = new URL("../herdr/mods/forgerdr/", import.meta.url);
   const consoled = readdirSync(mod, { recursive: true }).filter(
     (name) =>
       name.endsWith(".js") &&
       name !== "bridges/log.js" &&
+      !name.startsWith("vendor/") &&
       /\bconsole\./.test(readFileSync(new URL(name, mod), "utf8")),
   );
   deepStrictEqual(consoled, []);

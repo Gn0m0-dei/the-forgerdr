@@ -10,7 +10,7 @@
   },
   "files": {
     "ignoreUnknown": true,
-    "includes": ["**", "!package.json"]
+    "includes": ["**", "!package.json", "!herdr/mods/forgerdr/vendor"]
   },
   "formatter": {
     "enabled": true,
