@@ -77,6 +77,7 @@ import {
   checkoutHead,
   draftComment,
   foldMark,
+  noteLine,
   repoHead,
   sessionChoice,
   sessionRow,
@@ -730,13 +731,7 @@ export const changes = (cx) => {
             .cursor_pointer()
             .child(iconButton(ICON.close, k.muted)),
         );
-    return h_flex()
-      .w_full()
-      .h(row.height)
-      .items_center()
-      .pl(COMMENT_INDENT)
-      .pr(8)
-      .child(fill(row.words, "ui", 12, row.failed ? k.failed : k.muted));
+    return noteLine(row.words, row.failed);
   };
 
   /**

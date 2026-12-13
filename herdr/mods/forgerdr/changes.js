@@ -7,11 +7,15 @@ import { forgeTree, groupForges } from "./forges.js";
 import { FORGE_LABEL, parentOf } from "./lanes.js";
 import {
   anchorComments,
+  capRows,
   diffRows,
+  moreNote,
   parseDiff,
   plain,
   printable,
   SIDE,
+  sizeNote,
+  startsFolded,
 } from "./round.js";
 import { paneLabel } from "./sessions.js";
 
@@ -544,7 +548,8 @@ export const ROW_HEIGHT = Object.freeze({
  * @property {Set<string>} shutRepos the repositories folded, by name
  * @property {Set<string>} openTops the checkouts unfolded, by folder
  * @property {Map<string, Loaded>} loaded the diffs read, by checkout folder
- * @property {Map<string, boolean>} folds the files folded (true), by fileKey; a file not there is open
+ * @property {Map<string, boolean>} folds the files folded (true) or unfolded by hand, by fileKey; a file not there is
+ *   open unless it starts folded for its size
  * @property {ChangeComment[]} comments
  * @property {Omit<CommentDraft, "body"> | null} composing the line a new comment is being written on
  * @property {string | null} editing the comment whose words are being changed, by id: the field takes its place
@@ -592,6 +597,15 @@ const commentRow = (
         outdated,
       };
 
+/**
+ * Whether a file of a checkout is folded: as the human left it, else as it starts (round.js startsFolded).
+ * @param {PanelView["folds"]} folds
+ * @param {string} top
+ * @param {DiffFile} file
+ */
+const isFolded = (folds, top, file) =>
+  folds.get(fileKey(top, file.path)) ?? startsFolded(file);
+
 /** @param {string} key @param {string} words @param {boolean} [failed] @returns {PanelRow} */
 const noteRow = (key, words, failed = false) => ({
   failed,
@@ -618,8 +632,8 @@ const checkoutRows = ({ top }, view) => {
   const rows = diffRows(files, {
     collapsed: new Set(
       files
-        .map((file) => file.path)
-        .filter((path) => view.folds.get(fileKey(top, path)) === true),
+        .filter((file) => isFolded(view.folds, top, file))
+        .map((file) => file.path),
     ),
     composing: view.composing?.top === top ? view.composing : null,
     outdated: anchored.outdated,
@@ -651,9 +665,13 @@ const checkoutRows = ({ top }, view) => {
               height: ROW_HEIGHT.file,
               key,
               kind: "file",
-              open: view.folds.get(fileKey(top, row.file.path)) !== true,
+              open: !isFolded(view.folds, top, row.file),
               top,
             },
+            ...(!view.folds.has(fileKey(top, row.file.path)) &&
+            startsFolded(row.file)
+              ? [noteRow(`size:${top}:${row.file.path}`, sizeNote(row.file))]
+              : []),
           ];
         if (row.kind === "hunk")
           return [
@@ -687,13 +705,15 @@ const checkoutRows = ({ top }, view) => {
 
 /**
  * The panel as one flat list, each row with its key and its height: the comments on checkouts the forge no longer
- * lists, then every repository, its checkouts while it is unfolded, and each unfolded checkout's diff.
+ * lists, then every repository, its checkouts while it is unfolded, and each unfolded checkout's diff; no more rows
+ * than the list takes (round.js capRows).
  * @param {PanelView} view
  * @returns {PanelRow[]}
  */
 export const panelRows = (view) => {
   const stray = strayComments(view.tree, view.comments);
-  return [
+  /** @type {PanelRow[]} */
+  const rows = [
     ...(stray.length === 0
       ? []
       : [
@@ -738,6 +758,9 @@ export const panelRows = (view) => {
       },
     ),
   ];
+  return capRows(rows, (left) =>
+    noteRow("more", moreNote(left, "files or checkouts")),
+  );
 };
 
 // What a row offers at its right end, in pixels: a comment's ✕, in its head; a checkout's two tools, − last, after a

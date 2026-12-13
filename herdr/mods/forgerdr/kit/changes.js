@@ -1,9 +1,9 @@
 // The Changes panel's own pieces, beside the diff's (kit/review.js, design 06): the heads its repositories and
-// checkouts fold under, a comment kept until it is sent, and the choice of the AI session the comments go to. Narrow
-// on purpose: the panel is a side one.
+// checkouts fold under, a comment kept until it is sent, a note among the rows, and the choice of the AI session the
+// comments go to. Narrow on purpose: the panel is a side one.
 import { h_flex, v_flex } from "gpui-base";
 import { div } from "gpui-kit";
-import { SESSION_KIND, ZONE } from "../changes.js";
+import { ROW_HEIGHT, SESSION_KIND, ZONE } from "../changes.js";
 import { counted } from "../format.js";
 import { ICON, icon } from "./sprites.js";
 import { fill, text, wrapped } from "./text.js";
@@ -138,6 +138,22 @@ export const checkoutHead = ({
  * @property {boolean} [outdated] its line is gone from the diff
  * @property {NativeElement} close the ✕ that discards it, a control
  */
+
+/**
+ * A note among a list's rows: muted, or in the failed colour for what went wrong.
+ * @param {string} words
+ * @param {boolean} failed
+ */
+export const noteLine = (words, failed) => {
+  const k = tokens();
+  return h_flex()
+    .w_full()
+    .h(ROW_HEIGHT.note)
+    .items_center()
+    .pl(COMMENT_INDENT)
+    .pr(8)
+    .child(fill(words, "ui", 12, failed ? k.failed : k.muted));
+};
 
 /**
  * A comment the human wrote, under its line until it is sent or discarded.

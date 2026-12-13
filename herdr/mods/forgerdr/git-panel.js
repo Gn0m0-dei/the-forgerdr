@@ -1,13 +1,22 @@
 // The Git panel: a repository's commit graph drawn in lanes, its branches, origin's, its tags and stashes
-// (bin/forge-git.sh), what a right click offers on each, which of those ask first, and the conflicts of an operation
-// that stopped. Pure: Node tests it (test/herdr-git.test.mjs).
+// (bin/forge-git.sh), what a right click offers on each, which of those ask first, the rows of a commit's diff, and the
+// conflicts of an operation that stopped. Pure: Node tests it (test/herdr-git.test.mjs).
 import { deepestHolder } from "./changes.js";
 import { counted } from "./format.js";
-import { monoAdvance } from "./round.js";
+import {
+  capRows,
+  diffRows,
+  monoAdvance,
+  moreNote,
+  sizeNote,
+  startsFolded,
+} from "./round.js";
 
 /** @typedef {import("./changes.js").SessionOption} SessionOption */
 /** @typedef {import("./changes.js").TreeRepo} TreeRepo */
 /** @typedef {import("./ide.js").Editor} Editor */
+/** @typedef {import("./round.js").DiffFile} DiffFile */
+/** @typedef {import("./round.js").DiffRow} DiffRow */
 
 /**
  * A branch of the repository, as forge-git.sh refs reads it.
@@ -1121,6 +1130,57 @@ export const commitAge = (at, now) => {
     ? "now"
     : `${Math.floor(seconds / unit.seconds)}${unit.suffix}`;
 };
+
+/**
+ * A note in a commit's diff: under a file folded for its size, or last in a diff too long to draw whole.
+ * @typedef {{ kind: "note", key: string, words: string }} DetailNote
+ */
+
+/** A row of a commit's diff. @typedef {DiffRow | DetailNote} DetailRow */
+
+/** @param {string} key @param {string} words @returns {DetailNote} */
+const detailNote = (key, words) => ({
+  key: `note:${key}`,
+  kind: "note",
+  words,
+});
+
+/**
+ * Whether a file of a commit's diff is folded: as the human left it, else as it starts (round.js startsFolded).
+ * @param {Map<string, boolean>} decisions the files folded (true) or unfolded by hand, by path
+ * @param {DiffFile} file
+ */
+export const fileFolded = (decisions, file) =>
+  decisions.get(file.path) ?? startsFolded(file);
+
+/**
+ * The rows of a commit's diff: its files (round.js diffRows), a note under each one folded for its size, and no more
+ * rows than the list takes (round.js capRows).
+ * @param {DiffFile[]} files
+ * @param {Map<string, boolean>} decisions the files folded (true) or unfolded by hand, by path
+ * @returns {DetailRow[]}
+ */
+export const detailRows = (files, decisions) =>
+  capRows(
+    diffRows(files, {
+      collapsed: new Set(
+        files
+          .filter((file) => fileFolded(decisions, file))
+          .map((file) => file.path),
+      ),
+      composing: null,
+      outdated: [],
+      placed: new Map(),
+    }).flatMap(
+      /** @returns {DetailRow[]} */ (row) =>
+        row.kind === "file" &&
+        !decisions.has(row.file.path) &&
+        startsFolded(row.file)
+          ? [row, detailNote(`size:${row.file.path}`, sizeNote(row.file))]
+          : [row],
+    ),
+    (left) => detailNote("more", moreNote(left, "files")),
+  );
 
 // The parts of the panel's column, each under a head that folds it.
 export const COLUMN = Object.freeze({

@@ -34,7 +34,13 @@ import {
   withoutSent,
   ZONE,
 } from "../herdr/mods/forgerdr/changes.js";
-import { parseDiff } from "../herdr/mods/forgerdr/round.js";
+import {
+  capRows,
+  DIFF_LIMIT,
+  diffLines,
+  parseDiff,
+  startsFolded,
+} from "../herdr/mods/forgerdr/round.js";
 
 const API = "/work/shop/api";
 const REFUNDS = "/work/worktrees/api/refunds";
@@ -927,4 +933,101 @@ test("a batch of changes all inside .git, the index aside, is no change to read"
 test("a list's rows start where the ones before them end", () => {
   deepStrictEqual(topsOf([28, 0, 22, 22]), [0, 28, 28, 50]);
   deepStrictEqual(topsOf([]), []);
+});
+
+/**
+ * An invented diff of new files, src/module-<n>.ts, each one hunk of so many added lines.
+ * @param {number[]} sizes each file's lines
+ */
+const madeUpDiff = (sizes) =>
+  parseDiff(
+    sizes
+      .flatMap((size, index) => [
+        `diff --git a/src/module-${index}.ts b/src/module-${index}.ts`,
+        "new file mode 100644",
+        "--- /dev/null",
+        `+++ b/src/module-${index}.ts`,
+        `@@ -0,0 +1,${size} @@`,
+        ...Array.from(
+          { length: size },
+          (_, line) => `+export const value${line} = ${line};`,
+        ),
+      ])
+      .join("\n"),
+  );
+
+test("a file's diff lines are its hunks' lines, and a file of more than a thousand starts folded", () => {
+  deepStrictEqual(DIFF.files.map(diffLines), [4, 1]);
+  deepStrictEqual(madeUpDiff([1000, 1001]).files.map(startsFolded), [
+    false,
+    true,
+  ]);
+});
+
+test("a list keeps its rows up to the limit, else the first ones and a last row that tells how many it left out", () => {
+  /** @param {number} count */
+  const numbers = (count) => Array.from({ length: count }, (_, index) => index);
+  /** @param {number} left */
+  const more = (left) => -left;
+  deepStrictEqual(capRows(numbers(8999), more), numbers(8999));
+  deepStrictEqual(capRows(numbers(9000), more), numbers(9000));
+  const capped = capRows(numbers(9001), more);
+  strictEqual(capped.length, DIFF_LIMIT.rows);
+  deepStrictEqual(capped.slice(-2), [8998, -2]);
+});
+
+// 93 files of 176 lines and one of 213: 16,581 lines in 94 files, none long enough to start folded.
+const HUGE = madeUpDiff([...Array.from({ length: 93 }, () => 176), 213]);
+
+test("a checkout with a huge diff draws no more rows than the list takes, the last telling how many it left out", () => {
+  strictEqual(HUGE.files.length, 94);
+  strictEqual(
+    HUGE.files.reduce((sum, file) => sum + diffLines(file), 0),
+    16_581,
+  );
+  const rows = panelRows(
+    view({ loaded: new Map([[API, { diff: HUGE, error: "" }]]) }),
+  );
+  strictEqual(rows.length, DIFF_LIMIT.rows);
+  strictEqual(new Set(rows.map((row) => row.key)).size, rows.length);
+  // A repository and a checkout, each file's header and hunk, every line, and the 4 rows after: 16,775 rows.
+  const last = rows.at(-1);
+  deepStrictEqual(
+    [last?.kind, last?.words, last?.failed],
+    [
+      "note",
+      "7776 more rows not shown: fold files or checkouts to see the rest",
+      false,
+    ],
+  );
+});
+
+test("a file of more than a thousand lines starts folded and says why; unfolded by hand it shows its lines, folded by hand it says nothing", () => {
+  const big = madeUpDiff([1200, 3]);
+  /** @param {Map<string, boolean>} folds */
+  const rowsWith = (folds) =>
+    panelRows(
+      view({ folds, loaded: new Map([[API, { diff: big, error: "" }]]) }),
+    );
+  const first = rowsWith(new Map());
+  strictEqual(
+    kinds(first),
+    "repo checkout file note file hunk line line line checkout checkout repo checkout",
+  );
+  deepStrictEqual(
+    [first[2].open, first[3].words, first[3].failed],
+    [false, "Folded for its size: 1200 lines", false],
+  );
+  const key = `${API}\nsrc/module-0.ts`;
+  const unfolded = rowsWith(new Map([[key, false]]));
+  strictEqual(unfolded[2].open, true);
+  strictEqual(unfolded.filter((row) => row.kind === "line").length, 1203);
+  strictEqual(
+    unfolded.some((row) => row.kind === "note"),
+    false,
+  );
+  strictEqual(
+    kinds(rowsWith(new Map([[key, true]]))),
+    "repo checkout file file hunk line line line checkout checkout repo checkout",
+  );
 });
