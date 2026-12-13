@@ -72,7 +72,6 @@ const MARK_COLOUR = Object.freeze({
 // The narrowest a card's title is cut to before the pieces after it go on to the next line.
 const TITLE_MIN_WIDTH = 120;
 
-// What a cell's label opens with: ✓ for a step done, ✕ for one that will not run.
 /** @type {Readonly<Partial<Record<StripState, string>>>} */
 const MARK = Object.freeze({ done: "✓ ", skipped: "✕ " });
 
@@ -173,8 +172,7 @@ export const stageCell = ({ cell, state, runs }) => {
     .when(Boolean(count), (el) => el.child(text(count, "display", 9, ink)));
 };
 
-// A step's square as its state colours it, like its cell in the strip: done in gold, at work, at its gate or broken
-// in their colours, still to come in grey, and ✕ for one that will not run.
+// A step's square in its cell's colour in the strip (CELL_COLOUR), but for the hollow ones (HOLLOW).
 /** @type {Readonly<Record<StripState, () => Color>>} */
 const STEP_FILL = Object.freeze({
   done: () => BRAND.forgeGold,

@@ -13,7 +13,7 @@ import { FONT, NONE, tokens, toneColour, toneOf } from "./tokens.js";
 /** @typedef {import("../changes.js").SessionKind} SessionKind */
 /** @typedef {import("../changes.js").SessionOption} SessionOption */
 
-// How far a comment sits in from the panel's edge: past the + and the line numbers' first column.
+// How far a comment sits in from the panel's edge.
 export const COMMENT_INDENT = 40;
 
 /**

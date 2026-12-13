@@ -114,7 +114,7 @@ const inTerminal = (args) => ["bash", "-c", IN_TERMINAL, SCRIPT, ...args];
 
 /** @returns {Record<string, ReadRefs>} by the repository's main checkout */
 export const readRefsByRepo = () =>
-  // Only publishRefs writes the key, always as refs by repository.
+  // Only publishRefs and keepRefsOf write the key, always as refs by repository.
   /** @type {Record<string, ReadRefs> | null} */ (shared(KEY.refs)) ?? {};
 
 /** @param {string} repo @param {RepoRefs} refs @param {number} from when the read started */
@@ -169,7 +169,7 @@ const keepRefsOf = (repos) => {
 
 /** @returns {Record<string, Fetched>} by the repository's main checkout */
 export const readFetched = () =>
-  // Only fetchRepo writes the key, always as fetches by repository.
+  // Only fetchRepo and keepRefsOf write the key, always as fetches by repository.
   /** @type {Record<string, Fetched> | null} */ (shared(KEY.fetched)) ?? {};
 
 /**
@@ -209,7 +209,7 @@ export const readRefsAsk = () => {
 
 /** @returns {GitOrder[]} the orders waiting, the oldest first */
 export const readOrders = () => {
-  // Only pushOrder and takeOrder write the key, always as a list of orders.
+  // Only pushOrder, takeOrder and restampOrders write the key, always as a list of orders.
   const kept = /** @type {KeptOrder[] | null} */ (shared(KEY.orders)) ?? [];
   return kept.map((order) => ({ ...order, on: order.on ?? null }));
 };

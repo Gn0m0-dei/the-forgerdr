@@ -2,8 +2,8 @@
 // parent folder, its indexing, its OpenSpec changes and stores and OpenSpec set up in a repository (bin/forge-start.sh),
 // its settings (bin/forge-config.sh), and its worktrees, planned, made and removed (bin/forge-worktree.sh,
 // bin/forge-worktree-remove.sh). Every answer is JSON, an error object when something cannot be read or done; the format
-// is tested from bash (test/forge-start.test.sh, test/herdr-app.test.sh). Saving a mode bumps a shared key, so the
-// sidebar reads the forge again at once.
+// is tested from bash (test/forge-start.test.sh, test/herdr-app.test.sh). Saving a mode or indexing a forge bumps a
+// shared key, so the sidebar reads the forge again at once.
 import { exec, setShared, shared } from "herdr";
 import { ROOT } from "../name.js";
 import { openspecRepos } from "../start.js";
@@ -123,7 +123,7 @@ const answer = async (script, args, cwd, timeout = SCRIPT.timeout) => {
         setup: parsed.setup === true,
         state: "error",
       };
-    // Otherwise the scripts answer their command's JSON (bin/forge-start.sh, tested from bash).
+    // Otherwise the script answers its command's JSON, in the format its bash tests hold.
     return { state: "ready", value: /** @type {T} */ (parsed) };
   } catch (error) {
     return { error: String(error), state: "error" };

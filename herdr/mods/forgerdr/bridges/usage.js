@@ -1,7 +1,7 @@
 // What bin/forge-statusline.sh keeps in ~/.local/state/forgerdr/usage (the status line must be forgerdr's:
 // /forgerdr:setup installs it): the subscription's windows (claude.json), their history (history.jsonl) and each herdr
-// terminal's session context (sessions/<terminal>.json). The usage bar and the forge heat read them and watch the folder; the
-// sidebar reads the contexts for its golems.
+// terminal's session context (sessions/<terminal>.json). The usage bar and the forge heat read them and watch the
+// folder; the sidebar and the golem lanes read the contexts for their golems.
 import { home, readTextFile, watchFolder } from "herdr";
 
 /** @typedef {import("../usage.js").UsageSample} UsageSample */

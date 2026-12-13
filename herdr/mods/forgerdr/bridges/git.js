@@ -1,8 +1,8 @@
 // What git says of each space's place, which the app does not tell: its repository (so a worktree sits under its
 // forge), its checkout's folder, its branch and how far it is from its upstream; and, for a space outside git, the
-// repositories its folder holds (so they sit under it), which bin/forge-start.sh tells (bridges/forge.js). Ref-only reads, as the app's own space list makes them, so
-// no worktree is scanned. The sidebar's copy reads it and publishes it to every copy through shared state; the top bar
-// reads it there. This module is the only writer of the key.
+// repositories its folder holds (so they sit under it), which bin/forge-start.sh tells (bridges/forge.js). Ref-only
+// reads, as the app's own space list makes them, so no worktree is scanned. The sidebar's copy reads both and publishes
+// them to every copy through shared state, where the other roles read them.
 import { exec, setShared, shared } from "herdr";
 
 /** @typedef {import("../forges.js").Folder} Folder */
