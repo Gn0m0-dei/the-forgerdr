@@ -7,6 +7,7 @@ import { exec, setShared, shared, spaces, watchFolder, window } from "herdr";
 import { removesWorktree, restamped, splitOrders } from "../git-panel.js";
 import { withPick } from "../ide.js";
 import { ROOT } from "../name.js";
+import { logError } from "./log.js";
 
 /** @typedef {import("gpui-kit").AsyncContext} AsyncContext */
 /** @typedef {import("gpui-kit").Task} Task */
@@ -175,7 +176,7 @@ export const fetchRepo = async (repo, timeout = TIMEOUT.network) => {
     fetched = { at: Date.now(), failure: String(error), retry: [] };
   }
   if (fetched.failure !== null)
-    console.error(`forgerdr: ${repo} could not be fetched`, fetched.failure);
+    logError(`${repo} could not be fetched`, fetched.failure);
   setShared(KEY.fetched, { ...readFetched(), [repo]: fetched });
 };
 
@@ -354,10 +355,7 @@ export const followRepos = (cx, reposNow) => {
         try {
           publishRefs(repo, await readRefs(repo));
         } catch (error) {
-          console.error(
-            `forgerdr: the refs of ${repo} could not be read`,
-            error,
-          );
+          logError(`the refs of ${repo} could not be read`, error);
         }
       }
       keepRefsOf(repos);
@@ -380,7 +378,7 @@ export const followRepos = (cx, reposNow) => {
           ]);
       } catch (error) {
         // A watch refused (the app keeps so many at once): the clock reads again.
-        console.error("forgerdr: a repository could not be watched", error);
+        logError("a repository could not be watched", error);
         await clock;
       }
       woken = null;

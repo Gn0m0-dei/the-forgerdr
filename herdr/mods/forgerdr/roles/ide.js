@@ -41,6 +41,7 @@ import {
   panelWantsMaximized,
   shownLayout,
 } from "../bridges/layout.js";
+import { logError } from "../bridges/log.js";
 import { placeOf } from "../bridges/places.js";
 import { readTerminals } from "../bridges/terminals.js";
 import {
@@ -283,8 +284,8 @@ export const ide = (cx) => {
       try {
         folder = await ideStateFolder();
       } catch (error) {
-        console.error(
-          "forgerdr: the IDE's state folder could not be told; its states are not followed",
+        logError(
+          "the IDE's state folder could not be told; its states are not followed",
           error,
         );
         return;
@@ -340,8 +341,9 @@ export const ide = (cx) => {
     if (typeof layoutName !== "string" || (same && now < writing.until)) return;
     const unseen = same && writing.written;
     if (unseen && !writing.warned)
-      console.error(
-        `forgerdr: ide-term was written to show ${key}, and the layout on show still does not`,
+      logError(
+        "ide-term was written to show this, and the layout on show still does not",
+        key,
       );
     writing = {
       key,
@@ -354,7 +356,7 @@ export const ide = (cx) => {
         await writeIdeTerm(layoutName, content);
         if (writing?.key === key) writing = { ...writing, written: true };
       } catch (error) {
-        console.error("forgerdr: ide-term could not be set", error);
+        logError("ide-term could not be set", error);
       }
     });
   };

@@ -6,6 +6,7 @@ import { exec, home, readTextFile, run } from "herdr";
 import { ROOT } from "../name.js";
 import { parseUpdate } from "../update.js";
 import { followFolder } from "./follow.js";
+import { logError } from "./log.js";
 
 /** @typedef {import("gpui-kit").AsyncContext} AsyncContext */
 /** @typedef {import("gpui-kit").Task} Task */
@@ -46,7 +47,7 @@ const folder = () => `${home()}/.local/state/forgerdr/update`;
  */
 const readOrNull = (name) =>
   readTextFile(`${folder()}/${name}`).catch((error) => {
-    console.error(`forgerdr: the update's ${name} could not be read`, error);
+    logError(`the update's ${name} could not be read`, error);
     return null;
   });
 
@@ -57,7 +58,7 @@ const readOrNull = (name) =>
 const stateOf = (text) => {
   const state = parseUpdate(text);
   if (state === null)
-    console.error("forgerdr: the update's state.json is not in its shape");
+    logError("the update's state.json is not in its shape", text);
   return state;
 };
 
@@ -96,8 +97,9 @@ const runScript = async (command) => {
   const { args, timeout } = COMMAND[command];
   const result = await exec("bash", [SCRIPT, ...args], { timeout });
   if (result.code !== 0)
-    console.error(
-      `forgerdr: forge-update.sh ${command}: ${result.stderr.trim() || `exit ${result.code}`}`,
+    logError(
+      `forge-update.sh ${command}`,
+      result.stderr.trim() || `exit ${result.code}`,
     );
   return result.code === 0;
 };

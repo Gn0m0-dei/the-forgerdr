@@ -40,6 +40,7 @@ import {
   panelWantsMaximized,
   zoomOf,
 } from "../bridges/layout.js";
+import { logError } from "../bridges/log.js";
 import { placeOf } from "../bridges/places.js";
 import { sendToAgent } from "../bridges/rounds.js";
 import { readAgents, readTerminals } from "../bridges/terminals.js";
@@ -309,10 +310,7 @@ export const changes = (cx) => {
               });
             } catch (error) {
               loaded.set(top, { at, diff: null, error: String(error) });
-              console.error(
-                "forgerdr changes: a diff could not be read",
-                error,
-              );
+              logError("changes: a diff could not be read", error);
             }
             changed += 1;
             remake();

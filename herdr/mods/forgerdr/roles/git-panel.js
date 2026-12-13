@@ -44,6 +44,7 @@ import {
   panelWantsMaximized,
   zoomOf,
 } from "../bridges/layout.js";
+import { logError } from "../bridges/log.js";
 import { placeOf } from "../bridges/places.js";
 import { sendToAgent } from "../bridges/rounds.js";
 import { readAgents, readTerminals } from "../bridges/terminals.js";
@@ -203,7 +204,7 @@ const stored = (key) => {
   try {
     return localStorage.getItem(key) ?? "";
   } catch (error) {
-    console.error(`forgerdr git: ${key} could not be read`, error);
+    logError(`git: ${key} could not be read`, error);
     return "";
   }
 };
@@ -214,7 +215,7 @@ const store = (key, value) => {
     localStorage.setItem(key, value);
   } catch (error) {
     // Storage is away: the panel remembers for this run only.
-    console.error(`forgerdr git: ${key} could not be kept`, error);
+    logError(`git: ${key} could not be kept`, error);
   }
 };
 
@@ -405,7 +406,7 @@ export const gitPanel = (cx) => {
                 await readBatch(graph);
               }
             } catch (error) {
-              console.error("forgerdr git: the graph could not be read", error);
+              logError("git: the graph could not be read", error);
               failed = String(error);
               // Nothing of another repository's graph stays under this one's name.
               graph =

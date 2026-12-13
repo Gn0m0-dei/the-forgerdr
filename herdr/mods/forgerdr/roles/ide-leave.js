@@ -26,6 +26,7 @@ import {
   waitSaved,
 } from "../bridges/ide.js";
 import { showPanel } from "../bridges/layout.js";
+import { logError } from "../bridges/log.js";
 import { placeOf } from "../bridges/places.js";
 import { readTerminals } from "../bridges/terminals.js";
 import {
@@ -165,8 +166,8 @@ export const ideLeave = (cx) => {
   let failed = "";
 
   if (after === null)
-    console.error(
-      "forgerdr: the IDE's unsaved-files dialog was given nothing that reads to follow",
+    logError(
+      "the IDE's unsaved-files dialog was given nothing that reads to follow",
       given.after,
     );
 
@@ -229,7 +230,7 @@ export const ideLeave = (cx) => {
       try {
         await work(task);
       } catch (error) {
-        console.error(`forgerdr: the unsaved files of ${checkout}`, error);
+        logError(`the unsaved files of ${checkout}`, error);
         busy = BUSY.idle;
         failed = reasonOf(error);
         task.notify();

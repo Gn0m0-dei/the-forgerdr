@@ -1,7 +1,7 @@
 // The forgerdr mod's pure logic, which imports neither herdr nor gpui-kit, under Node's own runner. Node is not herdr's
 // runtime: herdr-app check and the gallery cover that.
 // Run: node --test test/herdr-mod.test.mjs
-import { deepStrictEqual, ok, strictEqual } from "node:assert";
+import { deepStrictEqual, fail, ok, strictEqual } from "node:assert";
 import { execFileSync } from "node:child_process";
 import { readdirSync, readFileSync } from "node:fs";
 import { test } from "node:test";
@@ -90,6 +90,7 @@ import {
   spaceOfTerminal,
   withParkedAgents,
 } from "../herdr/mods/forgerdr/lanes.js";
+import { appendLine, LOG, logLine } from "../herdr/mods/forgerdr/log.js";
 import {
   actionLabel,
   commandRows,
@@ -105,6 +106,7 @@ import {
   modeLabel,
   shortLabel,
 } from "../herdr/mods/forgerdr/modes.js";
+import { rewrite, serially } from "../herdr/mods/forgerdr/rewrite.js";
 import {
   folderLabel,
   PANEL_MAXIMIZED,
@@ -3836,41 +3838,73 @@ test("a binding reads as its keycaps, the minus key too", () => {
   strictEqual(keyLabel("cmd--"), "⌘-");
 });
 
+// The manual's reporter in tests where every binding reads: a report fails the test.
+const unreported = (where, error) => fail(`${where}: ${error}`);
+
 test("an action reads as the manual names it, or as its own words", () => {
-  strictEqual(actionLabel("pane.split:right"), "Split right");
-  strictEqual(actionLabel("forgerdr-dev.start"), "Start work");
-  strictEqual(actionLabel("foo.bar_baz:x"), "Foo bar baz x");
+  strictEqual(actionLabel("pane.split:right", unreported), "Split right");
+  strictEqual(actionLabel("forgerdr-dev.start", unreported), "Start work");
+  strictEqual(actionLabel("foo.bar_baz:x", unreported), "Foo bar baz x");
   strictEqual(
     actionLabel(
       JSON.stringify({
         args: { argv: ["sh"], name: "forgerdr review" },
         command: "tab.new",
       }),
+      unreported,
     ),
     "Review pull requests",
   );
   strictEqual(
     actionLabel(
       JSON.stringify({ args: { px: 240 }, command: "layout.resize" }),
+      unreported,
     ),
     "Layout resize",
   );
 });
 
-test("the manual groups the app's keys by what they work, numbered ones in one row, typing aids left out", () => {
-  const rows = keyRows([
-    { action: "tab.select:2", keys: "cmd-2", section: "global" },
-    { action: "pane.split:right", keys: "cmd-d", section: "global" },
-    { action: "tab.select:1", keys: "cmd-1", section: "global" },
-    { action: "tab.next", keys: "ctrl-tab", section: "global" },
-    { action: "tab.next", keys: "cmd-shift-]", section: "global" },
-    { action: "app.palette", keys: "cmd-shift-p", section: "global" },
-    { action: "forgerdr.inbox", keys: "cmd-i", section: "layout:forgerdr" },
-    { action: "app.quit", keys: "cmd-q", section: "layout:other" },
-    { action: "editor.save", keys: "cmd-s", section: "mod:editor" },
-    { action: "terminal.copy", keys: "cmd-c", section: "terminal" },
-    { action: "send:\u001bb", keys: "alt-left", section: "terminal" },
+test("a binding the manual cannot read is reported, and reads as its own words", () => {
+  const reported = [];
+  const label = actionLabel("{not json", (where, error) =>
+    reported.push([where, error instanceof SyntaxError]),
+  );
+  strictEqual(label, "{not json");
+  deepStrictEqual(reported, [
+    ["the manual cannot read the binding {not json", true],
   ]);
+});
+
+test("the manual reports a binding it lists and cannot read once, and none it leaves out", () => {
+  const reported = [];
+  keyRows(
+    [
+      { action: "{not json", keys: "cmd-y", section: "global" },
+      { action: "{another layout's", keys: "cmd-u", section: "layout:other" },
+      { action: "{a mod's", keys: "cmd-j", section: "mod:editor" },
+    ],
+    (where) => reported.push(where),
+  );
+  deepStrictEqual(reported, ["the manual cannot read the binding {not json"]);
+});
+
+test("the manual groups the app's keys by what they work, numbered ones in one row, typing aids left out", () => {
+  const rows = keyRows(
+    [
+      { action: "tab.select:2", keys: "cmd-2", section: "global" },
+      { action: "pane.split:right", keys: "cmd-d", section: "global" },
+      { action: "tab.select:1", keys: "cmd-1", section: "global" },
+      { action: "tab.next", keys: "ctrl-tab", section: "global" },
+      { action: "tab.next", keys: "cmd-shift-]", section: "global" },
+      { action: "app.palette", keys: "cmd-shift-p", section: "global" },
+      { action: "forgerdr.inbox", keys: "cmd-i", section: "layout:forgerdr" },
+      { action: "app.quit", keys: "cmd-q", section: "layout:other" },
+      { action: "editor.save", keys: "cmd-s", section: "mod:editor" },
+      { action: "terminal.copy", keys: "cmd-c", section: "terminal" },
+      { action: "send:\u001bb", keys: "alt-left", section: "terminal" },
+    ],
+    unreported,
+  );
   deepStrictEqual(
     rows
       .filter((row) => row.keys.length > 0)
@@ -3892,9 +3926,16 @@ test("the manual groups the app's keys by what they work, numbered ones in one r
 });
 
 test("the manual lists forgerdr's own commands with no key too, so they can be bound", () => {
-  const rows = keyRows([
-    { action: "forgerdr.inbox", keys: "cmd-alt-i", section: "layout:forgerdr" },
-  ]);
+  const rows = keyRows(
+    [
+      {
+        action: "forgerdr.inbox",
+        keys: "cmd-alt-i",
+        section: "layout:forgerdr",
+      },
+    ],
+    unreported,
+  );
   deepStrictEqual(
     rows
       .filter((row) => row.section === MANUAL_SECTION.forge)
@@ -3938,11 +3979,14 @@ test("the manual lists forgerdr's commands from the cheat sheet, a description o
 });
 
 test("the manual's search keeps the rows whose words or keys hold it", () => {
-  const rows = keyRows([
-    { action: "pane.split:right", keys: "cmd-d", section: "global" },
-    { action: "pane.split:down", keys: "cmd-shift-d", section: "global" },
-    { action: "pane.zoom", keys: "cmd-shift-enter", section: "global" },
-  ]);
+  const rows = keyRows(
+    [
+      { action: "pane.split:right", keys: "cmd-d", section: "global" },
+      { action: "pane.split:down", keys: "cmd-shift-d", section: "global" },
+      { action: "pane.zoom", keys: "cmd-shift-enter", section: "global" },
+    ],
+    unreported,
+  );
   deepStrictEqual(
     filterRows(rows, " SPLIT ").map((row) => row.label),
     ["Split right", "Split down"],
@@ -4154,4 +4198,168 @@ test("a check is due with none yet and an hour after the last", () => {
   strictEqual(checkDue(null, 0), true);
   strictEqual(checkDue(UPDATE, 1000 + 59 * 60_000), false);
   strictEqual(checkDue(UPDATE, 1000 + 61 * 60_000), true);
+});
+
+test("an error logs as one line: when, where and what", () => {
+  const at = Date.UTC(2026, 11, 13, 9, 30);
+  strictEqual(
+    logLine(
+      at,
+      "changes: a diff could not be read",
+      new Error("forge-changes.sh diff: exit 1"),
+    ),
+    "2026-12-13T09:30:00.000Z changes: a diff could not be read: forge-changes.sh diff: exit 1",
+  );
+  strictEqual(
+    logLine(at, "the update's state.json is not in its shape", "{}"),
+    "2026-12-13T09:30:00.000Z the update's state.json is not in its shape: {}",
+  );
+  strictEqual(
+    logLine(
+      at,
+      "git: the graph could not be read",
+      new Error("fatal: bad object\r\nHEAD\nstopped"),
+    ),
+    "2026-12-13T09:30:00.000Z git: the graph could not be read: fatal: bad object HEAD stopped",
+  );
+  strictEqual(
+    logLine(at, "sidebar: the forge's indexing could not be read", {
+      error: "exit 2",
+      state: "error",
+    }),
+    `2026-12-13T09:30:00.000Z sidebar: the forge's indexing could not be read: {"error":"exit 2","state":"error"}`,
+  );
+  strictEqual(
+    logLine(at, "ide: nothing to follow", undefined),
+    "2026-12-13T09:30:00.000Z ide: nothing to follow: undefined",
+  );
+  const cyclic = {};
+  cyclic.self = cyclic;
+  strictEqual(
+    logLine(at, "ide: nothing to follow", cyclic),
+    "2026-12-13T09:30:00.000Z ide: nothing to follow: [object Object]",
+  );
+  const long = logLine(at, "update: forge-update.sh check", "x".repeat(5000));
+  strictEqual(long.length, LOG.lineChars);
+  ok(
+    long.startsWith(
+      "2026-12-13T09:30:00.000Z update: forge-update.sh check: x",
+    ),
+  );
+  ok(long.endsWith("x…"));
+});
+
+test("a full log stays within the 1 MiB readTextFile reads, at 3 bytes a character", () => {
+  ok(LOG.lines * (LOG.lineChars * 3 + 1) <= 1024 * 1024);
+});
+
+test("the log keeps its last lines, the newest last", () => {
+  strictEqual(appendLine(null, "first"), "first\n");
+  strictEqual(appendLine("first\n", "second"), "first\nsecond\n");
+  const full = Array.from(
+    { length: LOG.lines },
+    (_, index) => `line ${index}\n`,
+  ).join("");
+  const lines = appendLine(full, "newest").split("\n");
+  strictEqual(lines.pop(), "");
+  strictEqual(lines.length, LOG.lines);
+  strictEqual(lines.at(0), "line 1");
+  strictEqual(lines.at(-1), "newest");
+});
+
+test("the mod logs its errors through bridges/log.js alone, so every one reaches its log file", () => {
+  const mod = new URL("../herdr/mods/forgerdr/", import.meta.url);
+  const consoled = readdirSync(mod, { recursive: true }).filter(
+    (name) =>
+      name.endsWith(".js") &&
+      name !== "bridges/log.js" &&
+      /\bconsole\./.test(readFileSync(new URL(name, mod), "utf8")),
+  );
+  deepStrictEqual(consoled, []);
+});
+
+// A text file two copies of the mod write: a read and a write each take a turn, and a write is refused when the file
+// no longer holds the text expected.
+const fakeFile = (text) => {
+  const file = {
+    read: async () => {
+      await Promise.resolve();
+      return file.text;
+    },
+    text,
+    write: async (next, expected) => {
+      await Promise.resolve();
+      if (expected !== file.text) throw new Error("stale");
+      file.text = next;
+      return null;
+    },
+  };
+  return file;
+};
+
+test("changes queued at once all land, one after another, however many more than the tries", async () => {
+  const file = fakeFile(null);
+  const inTurn = serially();
+  const indexes = Array.from({ length: 10 }, (_, index) => index);
+  await Promise.all(
+    indexes.map((index) =>
+      inTurn(() =>
+        rewrite(
+          file.read,
+          file.write,
+          (before) => appendLine(before, `line ${index}`),
+          3,
+        ),
+      ),
+    ),
+  );
+  strictEqual(file.text, indexes.map((index) => `line ${index}\n`).join(""));
+});
+
+test("a queued job that fails leaves the queue going", async () => {
+  const inTurn = serially();
+  const failed = inTurn(async () => {
+    throw new Error("broken");
+  });
+  const next = inTurn(async () => "next");
+  await failed.then(
+    () => fail("the failure reached nobody"),
+    (error) => strictEqual(error.message, "broken"),
+  );
+  strictEqual(await next, "next");
+});
+
+test("a write another copy beats is tried again and lands; one beaten every time gives the last refusal", async () => {
+  const file = fakeFile("theirs\n");
+  let beaten = false;
+  const beatenOnce = (next, expected) => {
+    if (!beaten) file.text = appendLine(file.text, "another copy");
+    beaten = true;
+    return file.write(next, expected);
+  };
+  deepStrictEqual(
+    await rewrite(
+      file.read,
+      beatenOnce,
+      (before) => appendLine(before, "mine"),
+      3,
+    ),
+    { text: "theirs\nanother copy\nmine\n" },
+  );
+  strictEqual(file.text, "theirs\nanother copy\nmine\n");
+
+  const busy = fakeFile(null);
+  const beatenAlways = (next, expected) => {
+    busy.text = appendLine(busy.text, "another copy");
+    return busy.write(next, expected);
+  };
+  const given = await rewrite(
+    busy.read,
+    beatenAlways,
+    (before) => appendLine(before, "mine"),
+    2,
+  );
+  deepStrictEqual(Object.keys(given), ["refused"]);
+  strictEqual(String(given.refused), "Error: stale");
+  strictEqual(busy.text, "another copy\nanother copy\n");
 });

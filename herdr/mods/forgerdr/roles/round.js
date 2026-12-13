@@ -8,6 +8,7 @@
 import { h_flex, Input, InputState, v_flex } from "gpui-base";
 import { div } from "gpui-kit";
 import { checking, props } from "herdr";
+import { logError } from "../bridges/log.js";
 import {
   addComment,
   approveRound,
@@ -147,7 +148,7 @@ export const round = (cx) => {
     } catch (error) {
       diff = null;
       diffError = String(error);
-      console.error("forgerdr round: the diff could not be read", error);
+      logError("round: the diff could not be read", error);
     }
   };
 

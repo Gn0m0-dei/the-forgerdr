@@ -12,7 +12,6 @@ import {
   shared,
   watchFolder,
   window,
-  writeTextFile,
 } from "herdr";
 import {
   checkoutsOf,
@@ -21,6 +20,8 @@ import {
   serializeComments,
 } from "../changes.js";
 import { ROOT } from "../name.js";
+import { logError } from "./log.js";
+import { rewriteTextFile } from "./rewrite.js";
 
 /** @typedef {import("gpui-kit").AsyncContext} AsyncContext */
 /** @typedef {import("gpui-kit").Task} Task */
@@ -162,25 +163,27 @@ const WRITE_TRIES = 2;
  * @returns {Promise<string | null>}
  */
 export const changeComments = async (change) => {
-  let refused = "";
   try {
     // The user's alone: the comments hold lines of code.
     const owned = await exec("bash", [SCRIPT, "own", folder()]);
     if (owned.code !== 0) return `forge-changes.sh own: ${failure(owned)}`;
-    for (let tried = 0; tried < WRITE_TRIES; tried += 1) {
-      const before = await readTextFile(commentsFile());
-      const next = change(parseComments(before));
-      try {
-        await writeTextFile(commentsFile(), serializeComments(next), before);
-      } catch (error) {
-        refused = String(error);
-        continue;
-      }
-      publishComments(next);
-      return null;
+    /** @type {ChangeComment[]} */
+    let next = [];
+    const rewritten = await rewriteTextFile(
+      commentsFile(),
+      (before) => {
+        next = change(parseComments(before));
+        return serializeComments(next);
+      },
+      WRITE_TRIES,
+    );
+    if ("refused" in rewritten) {
+      const refused = String(rewritten.refused);
+      logError("the comments could not be saved", refused);
+      return `the comments could not be saved: ${refused}`;
     }
-    console.error("forgerdr: the comments could not be saved", refused);
-    return `the comments could not be saved: ${refused}`;
+    publishComments(next);
+    return null;
   } catch (error) {
     return String(error);
   }
@@ -226,7 +229,7 @@ export const followChanges = (cx, forgeNow) => {
           publishFailure(null);
         }
       } catch (error) {
-        console.error("forgerdr: the forge's changes could not be read", error);
+        logError("the forge's changes could not be read", error);
         if (forge !== null)
           publishFailure({ forge: forge.key, why: String(error) });
       }
@@ -268,7 +271,7 @@ export const followChanges = (cx, forgeNow) => {
         } while (why === WOKEN.git);
       } catch (error) {
         why = WOKEN.clock;
-        console.error("forgerdr: a checkout could not be watched", error);
+        logError("a checkout could not be watched", error);
       }
       waiting = false;
       woken = null;

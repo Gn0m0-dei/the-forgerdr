@@ -32,6 +32,7 @@ import {
 import { readGnomes } from "../bridges/gnomes.js";
 import { publishEditors } from "../bridges/ide.js";
 import { foldSidebar, RAIL } from "../bridges/layout.js";
+import { logError } from "../bridges/log.js";
 import { readNames } from "../bridges/names.js";
 import { placeOf } from "../bridges/places.js";
 import { readReviews } from "../bridges/reviews.js";
@@ -347,10 +348,7 @@ export const sidebar = (cx) => {
     if (read.state !== "ready") {
       // Said once, not at every poll: a read that keeps failing would fill the log.
       if (indexes.get(key) !== null)
-        console.error(
-          "forgerdr sidebar: the forge's indexing could not be read",
-          read,
-        );
+        logError("sidebar: the forge's indexing could not be read", read);
       indexes.set(key, null);
       return;
     }
@@ -428,7 +426,7 @@ export const sidebar = (cx) => {
     try {
       reviews = await readReviews();
     } catch (error) {
-      console.error("forgerdr sidebar: the reviews could not be listed", error);
+      logError("sidebar: the reviews could not be listed", error);
     }
   };
 

@@ -33,6 +33,8 @@ export const MANUAL_ORDER = Object.freeze([
 
 /** A binding, as keys() gives it. @typedef {ReturnType<typeof import("herdr").keys>[number]} Binding */
 
+/** @typedef {import("./log.js").ReportError} ReportError */
+
 /**
  * An object binding, as keys() writes it in JSON.
  * @typedef {object} ObjectBinding
@@ -129,9 +131,10 @@ const DEV = /^forgerdr-dev\./;
 /**
  * An object binding keys() gives as JSON: the command, and the forgerdr tab it opens when it is one.
  * @param {string} action
+ * @param {ReportError} report told of a binding that does not read, which keeps its action
  * @returns {string} the action the manual knows it by
  */
-const actionKey = (action) => {
+const actionKey = (action, report) => {
   if (!action.startsWith("{")) return action.replace(DEV, "forgerdr.");
   try {
     const binding = parseBinding(action);
@@ -140,10 +143,7 @@ const actionKey = (action) => {
       ? name
       : String(binding?.command ?? action);
   } catch (error) {
-    console.error(
-      `forgerdr: the manual cannot read the binding ${action}`,
-      error,
-    );
+    report(`the manual cannot read the binding ${action}`, error);
     return action;
   }
 };
@@ -157,25 +157,33 @@ const ownWords = (action) => {
 /**
  * What the manual calls an action: its own name for the commands it knows, the action's words otherwise.
  * @param {string} action as keys() gives it
+ * @param {ReportError} report told of a binding that does not read
  */
-export const actionLabel = (action) => {
-  const key = actionKey(action);
+export const actionLabel = (action, report) => {
+  const key = actionKey(action, report);
   return LABEL.get(key) ?? ownWords(key);
 };
 
 /**
- * The section a binding of keys() goes to; null for one the manual leaves out: another layout's, a mod's, or one that
- * only types into the program.
+ * Whether the manual lists a binding of keys(): not another layout's, a mod's, or one that only types into the program.
  * @param {Binding} binding
- * @returns {ManualSection | null}
  */
-const sectionOf = ({ section, action }) => {
-  if (TYPING.test(action)) return null;
-  if (section === "terminal") return MANUAL_SECTION.terminal;
-  if (section !== "global" && !section.startsWith("layout:forgerdr"))
-    return null;
-  return FAMILY[actionKey(action).split(".")[0]] ?? MANUAL_SECTION.forge;
-};
+const listed = ({ section, action }) =>
+  !TYPING.test(action) &&
+  (section === "global" ||
+    section === "terminal" ||
+    section.startsWith("layout:forgerdr"));
+
+/**
+ * The section a binding the manual lists goes to.
+ * @param {Binding} binding
+ * @param {string} key the action the manual knows it by
+ * @returns {ManualSection}
+ */
+const sectionOf = ({ section }, key) =>
+  section === "terminal"
+    ? MANUAL_SECTION.terminal
+    : (FAMILY[key.split(".")[0]] ?? MANUAL_SECTION.forge);
 
 /** @param {string} key */
 const rank = (key) => ORDER.get(key) ?? LABELS.length;
@@ -198,15 +206,15 @@ const OWN_COMMANDS = Object.freeze(
  * The app's keys as the manual lists them: a row per action with every binding it has, a numbered run (⌘1 to ⌘9) in
  * one row, forgerdr's own commands with no key among them, each section in the manual's order.
  * @param {Binding[]} bindings what keys() gives
+ * @param {ReportError} report told of a binding that does not read
  * @returns {ManualRow[]}
  */
-export const keyRows = (bindings) => {
+export const keyRows = (bindings, report) => {
   /** @type {Map<string, { row: ManualRow, numbers: { number: number, keys: string }[] }>} */
   const rows = new Map();
-  for (const binding of bindings) {
-    const section = sectionOf(binding);
-    if (section === null) continue;
-    const action = actionKey(binding.action);
+  for (const binding of bindings.filter(listed)) {
+    const action = actionKey(binding.action, report);
+    const section = sectionOf(binding, action);
     const run = NUMBERED.exec(action)?.groups;
     const key = run === undefined ? action : `${run.command}:#`;
     const id = `${section} ${key}`;
