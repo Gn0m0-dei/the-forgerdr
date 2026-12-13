@@ -91,7 +91,8 @@ detect() {
         # A blank line parts the comments above from the code below; commented-out code is still reported.
         my ($code, $below) = $kind eq "code" ? ($line, $number) : ("", undef);
         my ($name) = @pending ? $pending[0]{text} =~ /^(\w+)/ : ();
-        # A Go doc comment starts with the name the line below declares (Client is ... above type Client); go doc reads it.
+        # A Go doc comment starts with the name the line below declares (Client is ... above type Client); go doc
+        # reads it.
         @pending = () if $syntax->{godoc} && defined $name && $code =~ /^(?:func|type|var|const)\b.*\b\Q$name\E\b/;
         push @found, map +{ %$_, code => $code, below => $below }, @pending;
         @pending = ();

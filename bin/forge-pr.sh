@@ -111,7 +111,6 @@ change() {
   forge_json_rewrite "$file" "$SHAPES $filter" "${SETS[@]}" "$@"
 }
 
-# The review a filter changes must exist: the skill opens it first.
 readonly OPENED='if . == null then error("no review is open in this terminal: forge-pr.sh open first") else . end'
 
 open() {
@@ -140,7 +139,6 @@ set_part() {
   return "$status"
 }
 
-# Findings belong to a review of another's pull request, threads to one of the user's own.
 readonly OF_OTHER='if .kind != "other" then error("findings are for a review of another'"'"'s pull request: open other") else . end'
 readonly OF_OWN='if .kind != "own" then error("threads are for a review of your own pull request: open own") else . end'
 
@@ -184,7 +182,6 @@ pick() {
     --argjson ids "$2" --arg session "${3:-}"
 }
 
-# Changes the drafts, unless they are stamped; the draft named must be there.
 readonly UNSTAMPED='if .stamped != null then error("the drafts are stamped: they are published as they are") else . end
   | if any(.drafts[]; .id == $id) then . else error("no draft \($id)") end'
 

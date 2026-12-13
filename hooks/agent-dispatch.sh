@@ -2,9 +2,10 @@
 # PreToolUse for Agent: inside the herdr app (a herdr-core terminal), a subagent runs as its own Claude session in a
 # terminal of its own instead of inside this session, so it can be watched and talked to: in a tab of agents of this
 # session, next to its tab, as many panes as fit laid out as an even grid, then another tab once no agent pane can be
-# halved without going under 80 x 15 (place_pane); this session's own pane is never split. One with isolation "worktree" works in its worktree, as a pane of the worktree's space when the
-# app opened one. A session with no pane of its own (a sub-agent) starts its agents as sub-agents of its terminal,
-# which the app lists under it in its Agents sidebar.
+# halved without going under FORGE_MIN_COLS x FORGE_MIN_ROWS (place_pane); this session's own pane is never split. One
+# with isolation "worktree" works in its worktree, as a pane of the worktree's space when the app opened one. A session
+# with no pane of its own (a sub-agent) starts its agents as sub-agents of its terminal, which the app lists under it in
+# its Agents sidebar.
 # It gets the agent's definition (instructions, model, tool list) and this session's permission mode, and sends its
 # final report back with SendMessage. A record of it is kept (hooks/agent-state.sh keeps it up to date), so a later
 # SendMessage to its name gives it another task. The Agent call is then denied with a reason that says so. Outside the
@@ -69,13 +70,6 @@ in_process() {
   exit 0
 }
 
-# Opens the agent's pane next to this session, as the herdr TUI laid agents out: the largest of this session's agent
-# panes that a split leaves at least FORGE_MIN_COLS x FORGE_MIN_ROWS on both halves is split, so they form an even grid
-# (the first agent halves this session's own pane, which is not split again while it has live agent panes); when none
-# can be, the agent opens a new tab of agents in this session's space, in the background, which the next ones fill the
-# same way. The app sizes the panes of the shown tab only, so a pane in another tab is taken at the size this hook gave
-# it, kept in $session.grid ("terminal pane tab cols rows" lines). Run holding the grid's lock. Argument: the agent's
-# argv (JSON). Sets placed (its terminal) and where; on failure sets placing and returns 1.
 # The size of a whole tab, from this session's own, as "cols rows": a tab of agents opens in the background, where the
 # app gives its panes no real size to measure. Panes of the same height sit side by side and add their columns (one
 # between them); panes of the same width are stacked and add their rows; the larger of the two is the tab, side by side
@@ -101,6 +95,12 @@ tab_area() {
     }'
 }
 
+# Opens the agent's pane next to this session, as the herdr TUI laid agents out: the largest of this session's agent
+# panes that a split leaves at least FORGE_MIN_COLS x FORGE_MIN_ROWS on both halves is split, so they form an even grid;
+# when none can be, the agent opens a new tab of agents in this session's space, in the background, which the next ones
+# fill the same way. The app sizes the panes of the shown tab only, so a pane in another tab is taken at the size this
+# hook gave it, kept in $session.grid ("terminal pane tab cols rows" lines). Run holding the grid's lock. Argument: the
+# agent's argv (JSON). Sets placed (its terminal) and where; on failure sets placing and returns 1.
 place_pane() {
   local argv="$1" grid="$state_dir/$session.grid" area_file="$state_dir/$session.area" status shown focused
   local t p tb c r info size kept="" cands="" slot target tpane ttab tcols trows made new_pane nc nr name holder hpane area
@@ -120,7 +120,7 @@ place_pane() {
       kept+="$t"$'\t'"$p"$'\t'"$tb"$'\t'"$c"$'\t'"$r"$'\n'
     done < "$grid"
   fi
-  # Agents never split this session's own pane: the first opens a tab of agents, the next ones split the agent panes there.
+  # Only agent panes are candidates: this session's own pane is never split.
   cands="$kept"
   if [ -z "$cands" ]; then
     size="$(tab_area "$own_tab")"

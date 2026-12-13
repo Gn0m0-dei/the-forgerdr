@@ -42,7 +42,6 @@ if [ "$mode" = worktree ]; then
 fi
 
 bin="$(cd "$(dirname "$0")" && pwd)"
-# The tab goes once the security session is open and its claude came up; otherwise it stays to say why.
 if [ "$mode" = security ]; then
   status=0
   launched="$("$bin/forge-security.sh" launch "$@")" || status=$?

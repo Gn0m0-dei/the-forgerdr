@@ -79,9 +79,8 @@ else
 fi
 )"
 
-# The title travels in FORGE_SESSION_TITLE, set by forge-review.sh, forge-session.sh, forge-worktree.sh and the dispatch
-# hook in the environment of the claude they start, so a session carries the number of the pull request or work item it was
-# opened for.
+# The title travels in FORGE_SESSION_TITLE, set in the environment of a claude forgerdr starts for a pull request, a
+# work item, a spec or an agent, so a session carries the number of the pull request or work item it was opened for.
 title="${FORGE_SESSION_TITLE:-}"
 case "$source" in startup|resume|fork) ;; *) title="" ;; esac
 jq -n --arg context "$context" --arg title "$title" \

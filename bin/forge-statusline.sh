@@ -13,9 +13,9 @@
 #        as record() tells; sessions keeps what each session sent last, until every window it sent has reset; a window
 #        goes once its reset passes; a JSON with no rate_limits, before a session's first answer, leaves the file as it
 #        was), and
-#        sessions/<terminal>.json, the context of the session in each herdr terminal: {"used": <%>, "size", "session", "at"},
-#        and history.jsonl beside it, one sample
-#        {"at", "five_hour", "seven_day"} a minute at most while the numbers change, the last 7 days.
+#        sessions/<terminal>.json, the context of the session in each herdr terminal: {"used": <%>, "size", "session",
+#        "at"}, and history.jsonl beside it, one sample {"at", "five_hour", "seven_day"} a minute at most while the
+#        numbers change, the last 7 days.
 # Settings: ${CLAUDE_CONFIG_DIR:-~/.claude}/settings.json; the status line before forgerdr's is kept in
 #        ${XDG_CONFIG_HOME:-~/.config}/forgerdr/statusline.json, and install and remove back the settings up first.
 set -uo pipefail

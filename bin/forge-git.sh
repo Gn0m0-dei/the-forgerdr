@@ -3,8 +3,8 @@
 # operations the panel offers, the Changes panel's discards among them. Reads write nothing under .git (no index
 # refresh, no lock, no fsmonitor cookie), which the Changes panel watches.
 #   refs <repo>              JSON {repo, base, origin, head: {<top>: {branch, sha, op, conflicts}}, local: [{name, sha,
-#                            upstream, ahead, behind, worktree, held, merged}], remote: [{name, sha}], tags: [{name, sha}],
-#                            stashes: [{ref, sha, message}]}. A branch whose upstream origin deleted has none.
+#                            upstream, ahead, behind, worktree, held, merged}], remote: [{name, sha}], tags: [{name,
+#                            sha}], stashes: [{ref, sha, message}]}. A branch whose upstream origin deleted has none.
 #                            head has one entry per checkout, the main one first:
 #                            branch is null when detached; op is rebase, merge, cherry-pick, revert or null; conflicts
 #                            are the paths git left unmerged. base is the forgerdr base (forge_base_branch); a branch is
@@ -94,12 +94,10 @@ readonly NEEDS_CREDENTIALS=3
 # What git, ssh and the credential helpers say when they wanted to ask for a password, a username or a passphrase.
 readonly CREDENTIALS='terminal prompts disabled|could not read (Username|Password)|Permission denied \(publickey|Host key verification failed|Authentication failed|passphrase'
 
-# The top of the checkout a folder is in; dies outside git.
 top_of() {
   git -C "$1" rev-parse --show-toplevel 2>/dev/null || forge_die "not in a git repository: $1"
 }
 
-# git, reading only, in a folder.
 read_git() {
   local folder="$1"
   shift
@@ -443,8 +441,6 @@ one_hunk() {
   LC_ALL=C awk -v want="$1" '/^@@ / { n++ } !n && /^(old|new) mode / { next } !n || n == want' "$2"
 }
 
-# A name made safe for a file's: what is no letter, digit, dot, dash or underscore becomes an underscore; NAME_PART_MAX bytes
-# at most.
 safe() {
   printf '%s' "$1" | LC_ALL=C tr -c 'A-Za-z0-9._-' '_' | cut -c "1-$NAME_PART_MAX"
 }
@@ -543,7 +539,6 @@ discard_hunk() {
   esac
 }
 
-# Dies unless an operation was given exactly so many arguments.
 takes() {
   [ "$1" -eq "$2" ] || forge_die "$3 takes $1 argument(s)"
 }

@@ -10,8 +10,8 @@
 #                                 session ended, or its terminal closed, leaves them for a resume until then.
 #   snap <terminal> [folder]      a round of what the worktree holds now, from the last round's head (the base for the
 #                                 first); prints it. Exits 3, saying so, when nothing changed since, printing the last
-#                                 round when there is one. With no base yet
-#                                 (a session started before forgerdr kept them), the folder's HEAD is the base.
+#                                 round when there is one. With no base yet (a session started before forgerdr kept
+#                                 them), the folder's HEAD is the base.
 #   diff <terminal> <n> [all]     round n's diff, from the round before it, or from the base with all; a long one is cut
 #                                 at FORGE_ROUND_DIFF_MAX lines (20000), its last line saying so.
 #   comment <terminal> <json>     a comment on a round's line: {round, path, side: old|new, line, text, body}; prints
@@ -51,7 +51,6 @@ state_of() {
     2>/dev/null || true
 }
 
-# Drops a terminal's round refs from a repository.
 drop_refs() {
   local repo="$1" terminal="$2" ref
   git -C "$repo" for-each-ref --format='%(refname)' "$REF_ROOT/$terminal/" | while IFS= read -r ref; do
@@ -164,12 +163,12 @@ diff_of() {
     | awk -v max="$DIFF_MAX" 'NR <= max { print; next } { print "\\ forgerdr: cut at " max " lines"; exit }'
 }
 
-# Changes a terminal's state, which must be there; the filter gets the jq arguments after it.
 readonly HAS_STATE='if . == null or (.rounds | type) != "array" then error("no rounds for \($terminal)") else . end'
 readonly DEFS='
   def round_n($n): if any(.rounds[]; .n == $n) then . else error("no round \($n)") end;
   def comment_id($id): if any(.comments[]; .id == $id) then . else error("no comment \($id)") end;'
 
+# Changes a terminal's state, which must be there; the filter gets the jq arguments after it.
 change() {
   local file filter="$2"
   file="$(file_of "$1")"

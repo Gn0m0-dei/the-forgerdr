@@ -7,7 +7,7 @@
 #   mode     how the forge works, as the herdr app's forge mode shows it: a spec mode, or github | gitlab (whose design
 #            stays in the chat). Setting it sets spec too; read while spec still agrees with it, else spec is the mode.
 #   backlog  where a forge's work comes from when it is not its repository: a GitHub repository, a GitLab project or an
-#            Azure DevOps project, by its URL (https://dev.azure.com/<org>/<project>); empty when unset
+#            Azure DevOps project, by its URL (https://dev.azure.com/<org>/<project>); - unsets it, empty when unset
 set -euo pipefail
 
 config="${FORGERDR_CONFIG:-$HOME/.config/forgerdr/config.toml}"

@@ -27,7 +27,8 @@
 #                           app, which asks the state meanwhile
 #   unindex <dir>           undoes it: the repositories are on their own again and the record goes; the code index's
 #                           own project stays
-#   register <folder>       the OpenSpec store in a folder, registered when it is not yet: {id}
+#   register <folder>       the OpenSpec store in a folder, registered when it is not yet: {id}; a failure OpenSpec
+#                           puts down to the folder holding no sound store says setup: true, for setup to make one
 #   setup <folder>          a new OpenSpec store made in a folder: {id}
 #   openspec-init <repo>    OpenSpec set up in a repository with no openspec/ yet (openspec init --tools none), only on
 #                           its base branch with nothing uncommitted, its branch never switched: {ok, repo, name, base};
@@ -60,7 +61,6 @@ openspec_fail() {
 # Runs the OpenSpec CLI for its JSON, which carries what went wrong in its status.
 openspec_json() { forge_openspec "$@" --json 2>/dev/null || true; }
 
-# Stops with how to get the OpenSpec CLI when this machine does not have it.
 needs_openspec() {
   forge_openspec --version >/dev/null 2>&1 || fail "the OpenSpec CLI is not installed" "/forgerdr:setup installs it"
 }
