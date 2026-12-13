@@ -5,7 +5,7 @@
 // is gone. The strip of rounds picks one; a round shows what changed since the round before it, or everything since
 // the base. Request changes sends the open comments to the agent as one prompt (hc send); Ask the golem to fix sends
 // one. The stamp approves the round: its head is the new base, and the commit stays the skill's gate.
-import { h_flex, Input, InputState, v_flex } from "gpui-base";
+import { h_flex, Textarea, TextareaState, v_flex } from "gpui-base";
 import { div } from "gpui-kit";
 import { checking, props } from "herdr";
 import { logError } from "../bridges/log.js";
@@ -23,6 +23,7 @@ import {
 import { playStamp } from "../bridges/sounds.js";
 import { readTerminals } from "../bridges/terminals.js";
 import { counted } from "../format.js";
+import { saveUnlessShift } from "../input.js";
 import { KEY_BUTTON, keyButton } from "../kit/buttons.js";
 import { control } from "../kit/control.js";
 import { emptyState } from "../kit/panels.js";
@@ -71,8 +72,10 @@ const SHORT_SHA = 7;
 // forge: a plain list, cut at this many rows until the human asks for all; a virtual list once its rows may hold
 // controls of their own (gpui-kit refuses handlers inside a virtual list's rows today).
 const ROW_CAP = 3000;
-// The rows' heights in pixels, by kind; the comments take what they need.
-const ROW_HEIGHT = Object.freeze({ compose: 44, file: 46, hunk: 24, line: 20 });
+const COMPOSER_LINES = 3;
+// The rows' heights in pixels, by kind; the comments take what they need, and the field a comment is written in its
+// lines of words and what frames them.
+const ROW_HEIGHT = Object.freeze({ compose: 93, file: 46, hunk: 24, line: 20 });
 /** @type {Record<RoundStatus, string>} */
 const STATUS_WORDS = {
   approved: "approved",
@@ -113,7 +116,10 @@ export const round = (cx) => {
   let busy = false;
   /** @type {import("../kit/stamp.js").StampPhase} */
   let stamp = STAMP_PHASE.none;
-  const composer = InputState.new({ placeholder: "Comment on this line…" });
+  const composer = TextareaState.new({
+    placeholder: "Comment on this line…",
+    rows: COMPOSER_LINES,
+  });
 
   /** @returns {Round | undefined} */
   const roundNow = () =>
@@ -254,7 +260,7 @@ export const round = (cx) => {
     composer.set_value("");
     act(() => addComment(terminal, comment), "", cx);
   };
-  composer.on("submit", (_event, cx) => submitComment(cx));
+  composer.on("submit", saveUnlessShift(composer, submitComment));
 
   /** @param {Context} cx */
   const land = (cx) =>
@@ -395,25 +401,28 @@ export const round = (cx) => {
       return placed(
         h_flex()
           .size_full()
-          .items_center()
+          .items_start()
           .gap(8)
           .pl(100)
           .pr(12)
+          .py(6)
           .child(
             div()
               .id("round-compose-field")
               .flex_1()
               .min_w(0)
-              .h(32)
+              .h_full()
               .px(8)
-              .flex()
-              .items_center()
+              .py(4)
               .bg(k.bg0)
               .border(2)
               .border_color(k.accent)
               .on_mouse_down("left", (_event, cx) => cx.stop_propagation())
               .child(
-                Input.new(composer).w_full().text_size(13).text_color(k.fg),
+                Textarea.new(composer)
+                  .size_full()
+                  .text_size(13)
+                  .text_color(k.fg),
               ),
           )
           .child(

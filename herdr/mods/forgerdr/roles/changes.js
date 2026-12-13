@@ -71,6 +71,7 @@ import {
   ZONE,
 } from "../changes.js";
 import { counted } from "../format.js";
+import { saveUnlessShift } from "../input.js";
 import { KEY_BUTTON, keyButton } from "../kit/buttons.js";
 import {
   COMMENT_INDENT,
@@ -447,7 +448,7 @@ export const changes = (cx) => {
       cx,
     );
   };
-  composer.on("submit", (_event, cx) => saveComment(cx));
+  composer.on("submit", saveUnlessShift(composer, saveComment));
 
   /** @param {string} id @param {Context} cx */
   const discard = (id, cx) => {
