@@ -1,10 +1,12 @@
 // What forgerdr's scripts know of a forge and the app does not: its origin, project key and mode, the repositories of a
-// parent folder, its indexing, its OpenSpec changes and stores (bin/forge-start.sh), its settings (bin/forge-config.sh), and its worktrees, planned, made and removed
-// (bin/forge-worktree.sh, bin/forge-worktree-remove.sh). Every answer is JSON, an error object when something cannot be
-// read or done; the format is tested from bash (test/forge-start.test.sh, test/herdr-app.test.sh). Saving a mode bumps
-// a shared key, so the sidebar reads the forge again at once.
+// parent folder, its indexing, its OpenSpec changes and stores and OpenSpec set up in a repository (bin/forge-start.sh),
+// its settings (bin/forge-config.sh), and its worktrees, planned, made and removed (bin/forge-worktree.sh,
+// bin/forge-worktree-remove.sh). Every answer is JSON, an error object when something cannot be read or done; the format
+// is tested from bash (test/forge-start.test.sh, test/herdr-app.test.sh). Saving a mode bumps a shared key, so the
+// sidebar reads the forge again at once.
 import { exec, setShared, shared } from "herdr";
 import { ROOT } from "../name.js";
+import { openspecRepos } from "../start.js";
 import { folderOf, worktreeArgs } from "../worktrees.js";
 
 /** @typedef {import("../modes.js").ModeInfo} ModeInfo */
@@ -46,8 +48,9 @@ export const OPENSPEC_NOTE = Object.freeze({
  */
 
 /**
- * An OpenSpec change; in a parent folder that reads the changes of its repositories, the repository it is in.
- * @typedef {{ name: string, done: number, total: number, status: string, repo?: string }} Change
+ * An OpenSpec change; where a parent folder's repositories are read, the repository it is in and the folder, where its
+ * work starts.
+ * @typedef {{ name: string, done: number, total: number, status: string, repo?: string, folder?: string }} Change
  */
 
 /**
@@ -68,16 +71,16 @@ export const OPENSPEC_NOTE = Object.freeze({
  */
 
 /**
- * An answer as it loads, or why it could not: its fix, and for a folder without OpenSpec whether a store can be made
- * there.
+ * An answer as it loads, or why it could not: its fix, for a folder without OpenSpec whether a store can be made there,
+ * and where the openspec mode finds no OpenSpec the repositories it can be set up in.
  * @template T
- * @typedef {{ state: "loading" } | { state: "ready", value: T } | { state: "error", error: string, fix?: string, setup?: boolean }} Loaded
+ * @typedef {{ state: "loading" } | { state: "ready", value: T } | { state: "error", error: string, fix?: string, setup?: boolean, repos?: import("../start.js").OpenspecRepo[] }} Loaded
  */
 
 /**
  * Whether an answer is the error object the scripts answer when they cannot read or do something.
  * @param {unknown} value
- * @returns {value is { error: unknown, fix?: unknown, setup?: unknown }}
+ * @returns {value is { error: unknown, fix?: unknown, setup?: unknown, repos?: unknown }}
  */
 const isError = (value) =>
   value !== null &&
@@ -116,6 +119,7 @@ const answer = async (script, args, cwd, timeout = SCRIPT.timeout) => {
       return {
         error: String(parsed.error),
         ...(typeof parsed.fix === "string" ? { fix: parsed.fix } : {}),
+        repos: openspecRepos(parsed.repos),
         setup: parsed.setup === true,
         state: "error",
       };
@@ -162,6 +166,15 @@ export const registerStore = (folder) =>
  */
 export const setupStore = (folder) =>
   answer(SCRIPT.start, ["setup", folder], folder);
+
+/**
+ * OpenSpec set up in a repository with no openspec/ yet, only on its base branch with nothing uncommitted: its branch
+ * is never switched, and what it makes is the person's to commit.
+ * @param {string} repo
+ * @returns {Promise<Loaded<import("../start.js").OpenspecInit>>}
+ */
+export const initOpenspec = (repo) =>
+  answer(SCRIPT.start, ["openspec-init", repo], repo);
 
 /**
  * Runs one of forgerdr's scripts for what it does; null once done, else why not.

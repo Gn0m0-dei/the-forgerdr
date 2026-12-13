@@ -23,13 +23,18 @@ repo() {
 }
 
 # A fake OpenSpec CLI: logs its arguments; lists the stores in $sandbox/stores.json and the changes in
-# $sandbox/changes.json; registers a folder named unhealthy* as OpenSpec refuses one without its openspec/ files.
+# $sandbox/changes.json; registers a folder named unhealthy* as OpenSpec refuses one without its openspec/ files; init
+# makes openspec/ where it runs, and while $sandbox/init.fails is there fails halfway, a part of it made.
 mkdir -p "$sandbox/bin"
 cat > "$sandbox/bin/openspec" <<SH
 #!/usr/bin/env bash
 printf 'openspec %s\n' "\$*" >> "$calls"
 case "\$*" in
   --version) printf '1.14.1\n' ;;
+  "init --tools none")
+    mkdir -p openspec/specs
+    [ ! -f "$sandbox/init.fails" ] || { printf -- '- Creating OpenSpec structure...\nError: cannot write openspec/config.yaml\n' >&2; exit 1; }
+    mkdir -p openspec/changes && printf 'schema: spec-driven\n' > openspec/config.yaml ;;
   "store list --json") cat "$sandbox/stores.json" 2>/dev/null || printf '{"stores":[],"status":[]}\n' ;;
   "store register "*unhealthy*) printf '{"store":null,"status":[{"severity":"error","code":"store_register_root_unhealthy","message":"Missing openspec/config.yaml.","fix":"Run openspec store setup."}]}\n'; exit 1 ;;
   "store register "*) jq -cn --arg id "\$(basename "\$3")" '{store: {id: \$id}, registry: {registered: true}, status: []}' ;;
@@ -110,6 +115,7 @@ expect "and none where all is well" "[]" "$(info "$lonely" '.openspec_notes | to
 # The OpenSpec changes, of the repository or of its store.
 printf '{"changes":[{"name":"fix-scroll","completedTasks":0,"totalTasks":0,"status":"no-tasks"},{"name":"add-inbox","completedTasks":2,"totalTasks":3,"status":"in-progress"}],"root":"x","status":[]}\n' \
   > "$sandbox/changes.json"
+mkdir -p "$github/openspec"
 expect "the changes with their tasks" "fix-scroll 0/0 no-tasks|add-inbox 2/3 in-progress" \
   "$(bash "$bin" changes "$github" | jq -r 'map("\(.name) \(.done)/\(.total) \(.status)") | join("|")')"
 expect "read in the repository" "openspec list --changes --sort name --json" "$(tail -n 1 "$calls")"
@@ -123,7 +129,43 @@ bash "$config" set spec openspec:shared folder >/dev/null
 expect "a parent folder reads its store's changes" "fix-scroll|add-inbox" "$(bash "$bin" changes "$sandbox/folder" | jq -r 'map(.name) | join("|")')"
 expect "from the folder, with its store" "openspec list --changes --sort name --store shared --json" "$(tail -n 1 "$calls")"
 bash "$config" set spec openspec folder >/dev/null
-expect "with OpenSpec in no repository, it says so" "no repository of this folder has OpenSpec" "$(bash "$bin" changes "$sandbox/folder" | jq -r .error)"
+expect "with OpenSpec in no repository, it says so, with its fix" \
+  "No repository of this folder has OpenSpec yet.|Init it in the repository that keeps the specs, or pick a store in Forge mode." \
+  "$(bash "$bin" changes "$sandbox/folder" | jq -r '"\(.error)|\(.fix)"')"
+expect "and names the repositories it can be set up in" "api:$(cd "$sandbox/folder" && pwd -P)/api,web:$(cd "$sandbox/folder" && pwd -P)/web" \
+  "$(bash "$bin" changes "$sandbox/folder" | jq -r '.repos | map("\(.name):\(.path)") | join(",")')"
+fresh="$(repo fresh)"
+bash "$config" set spec openspec fresh >/dev/null
+expect "a repository with no openspec/ yet says so, and offers itself" \
+  "This repository has no OpenSpec yet.|Init it, or pick a store in Forge mode.|fresh:$(cd "$fresh" && pwd -P)" \
+  "$(bash "$bin" changes "$fresh" | jq -r '"\(.error)|\(.fix)|\(.repos | map("\(.name):\(.path)") | join(","))"')"
+# A worktree of it offers its main checkout, which is on the base branch where the specs start.
+git -C "$fresh" -c user.name=Example -c user.email=example@example.com commit -q --allow-empty -m start
+git -C "$fresh" branch -q -m main
+git -C "$fresh" worktree add -q "$sandbox/fresh-next" -b next 2>/dev/null
+expect "a worktree of it offers its main checkout" "fresh:$(cd "$fresh" && pwd -P)" \
+  "$(bash "$bin" changes "$sandbox/fresh-next" | jq -r '.repos | map("\(.name):\(.path)") | join(",")')"
+mkdir -p "$fresh/openspec"
+expect "one whose main checkout has it, made after the branch, says to bring it in, offering nothing" \
+  "fresh's openspec/ is not on this branch yet.|Once it is committed on main, bring it into this branch (rebase or merge).|none" \
+  "$(bash "$bin" changes "$sandbox/fresh-next" | jq -r '"\(.error)|\(.fix)|\(.repos // "none")"')"
+# A repository whose mode is its parent folder's is read as the folder is: the specs may live in a sibling.
+mkdir -p "$sandbox/mall"
+git init -q "$sandbox/mall/cart"
+git init -q "$sandbox/mall/pay"
+mall="$(cd "$sandbox/mall" && pwd -P)"
+git -C "$mall/cart" config --local forgerdr.workspace "$mall"
+git -C "$mall/pay" config --local forgerdr.workspace "$mall"
+bash "$config" set spec openspec mall >/dev/null
+expect "a repository of a folder where none has OpenSpec has the folder's notice, with all its repositories" \
+  "No repository of this folder has OpenSpec yet.|cart:$mall/cart,pay:$mall/pay" \
+  "$(bash "$bin" changes "$mall/pay" | jq -r '"\(.error)|\(.repos | map("\(.name):\(.path)") | join(","))"')"
+mkdir -p "$mall/cart/openspec"
+expect "and one whose sibling has it reads the sibling's changes, offering no init, from the folder" \
+  "cart:fix-scroll:$mall|cart:add-inbox:$mall" \
+  "$(bash "$bin" changes "$mall/pay" | jq -r 'map("\(.repo):\(.name):\(.folder)") | join("|")')"
+expect "while the one that has it reads its own, alone" "fix-scroll|add-inbox|" \
+  "$(bash "$bin" changes "$mall/cart" | jq -r 'map(.name) | join("|")')|$(bash "$bin" changes "$mall/cart" | jq -r 'map(.repo // empty) | join(",")')"
 mkdir -p "$sandbox/folder/api/openspec" "$sandbox/folder/web/openspec"
 expect "else the changes of each repository, told by it" "api:fix-scroll|api:add-inbox|web:fix-scroll|web:add-inbox" \
   "$(bash "$bin" changes "$sandbox/folder" | jq -r 'map("\(.repo):\(.name)") | join("|")')"
@@ -148,10 +190,66 @@ expect "a folder without OpenSpec in it offers to make a store" "true Missing op
 expect "which setup makes, named after the folder, git left alone" new-specs "$(bash "$bin" setup "$sandbox/New Specs" | jq -r '.id')"
 expect "so" yes "$(tail -n 1 "$calls" | grep -q -- "store setup new-specs --path .*New Specs --no-init-git --json" && echo yes || echo no)"
 
+# OpenSpec set up in a repository of a parent folder: only on its base branch, with nothing uncommitted and no
+# openspec/ yet, its branch never switched.
+shelf="$sandbox/shelf"
+# A repository with a first commit on a branch.
+shelved() {
+  git init -q -b "$2" "$shelf/$1"
+  git -C "$shelf/$1" -c user.name=Example -c user.email=example@example.com commit -q --allow-empty -m start
+}
+for name in shop-api shop-web "Shop Docs"; do shelved "$name" main; done
+shelved legacy master
+shelved pushed master
+git -C "$shelf/pushed" remote add origin https://example.com/acme/pushed.git
+git -C "$shelf/pushed" update-ref refs/remotes/origin/master HEAD
+real_shelf="$(cd "$shelf" && pwd -P)"
+init() { bash "$bin" openspec-init "$1" | jq -r "$2"; }
+made() { [ -e "$1/openspec" ] && echo made || echo none; }
+expect "a repository on its base branch gets OpenSpec" "true|shop-api|$real_shelf/shop-api|main" \
+  "$(init "$shelf/shop-api" '"\(.ok)|\(.name)|\(.repo)|\(.base)"')"
+expect "through openspec init with no tool, run in it" "openspec init --tools none|made" "$(tail -n 1 "$calls")|$(made "$shelf/shop-api")"
+expect "one that has an openspec/ already is left alone" "shop-api has OpenSpec already.|1" \
+  "$(init "$shelf/shop-api" .error)|$(grep -c '^openspec init' "$calls")"
+git -C "$shelf/shop-web" switch -q -c feature/cart
+expect "one off its base branch is refused, its branch left as it was" \
+  "shop-web is on feature/cart, not on its base branch main.|feature/cart|none" \
+  "$(init "$shelf/shop-web" .error)|$(git -C "$shelf/shop-web" branch --show-current)|$(made "$shelf/shop-web")"
+expect "with what to do" yes "$(init "$shelf/shop-web" .fix | grep -q 'git switch main' && echo yes || echo no)"
+git -C "$shelf/shop-web" switch -q --detach
+expect "one on no branch is refused, left on no branch" "shop-web is on no branch, not on its base branch main.|none|none" \
+  "$(init "$shelf/shop-web" .error)|$(git -C "$shelf/shop-web" symbolic-ref -q HEAD || echo none)|$(made "$shelf/shop-web")"
+git -C "$shelf/shop-web" switch -q main
+git -C "$shelf/shop-web" update-ref refs/remotes/origin/develop HEAD
+expect "its base branch is forgerdr's: develop when origin has it" "shop-web is on main, not on its base branch develop." \
+  "$(init "$shelf/shop-web" .error)"
+git -C "$shelf/shop-web" update-ref -d refs/remotes/origin/develop
+printf 'draft\n' > "$shelf/shop-web/notes.md"
+expect "one with uncommitted changes is refused" "shop-web has uncommitted changes.|none" \
+  "$(init "$shelf/shop-web" .error)|$(made "$shelf/shop-web")"
+rm "$shelf/shop-web/notes.md"
+expect "a folder that is no repository is refused" "$shelf is no repository." "$(init "$shelf" .error)"
+# A base forgerdr cannot tell (no origin/develop, no origin/HEAD) falls back to a main that is not there.
+expect "one whose base is unknown, with no origin, is refused with how to tell it" \
+  "The base branch of legacy is unknown.|Add its origin and let git learn the base from it (git remote add origin <url>, git fetch origin, then git remote set-head origin --auto), then init it again.|master|none" \
+  "$(init "$shelf/legacy" '"\(.error)|\(.fix)"')|$(git -C "$shelf/legacy" branch --show-current)|$(made "$shelf/legacy")"
+expect "and with an origin that names no HEAD, as a push -u leaves it" \
+  "The base branch of pushed is unknown.|Let git learn it from origin (git fetch origin, then git remote set-head origin --auto), then init it again.|master|none" \
+  "$(init "$shelf/pushed" '"\(.error)|\(.fix)"')|$(git -C "$shelf/pushed" branch --show-current)|$(made "$shelf/pushed")"
+expect "OpenSpec ran in none of them" 1 "$(grep -c '^openspec init' "$calls")"
+touch "$sandbox/init.fails"
+expect "an init OpenSpec fails says why, and leaves nothing half made" \
+  "openspec init failed in Shop Docs: Error: cannot write openspec/config.yaml|none" \
+  "$(init "$shelf/Shop Docs" .error)|$(made "$shelf/Shop Docs")"
+rm "$sandbox/init.fails"
+expect "so trying again works, in a folder with spaces in its name" "true|Shop Docs|$real_shelf/Shop Docs|made" \
+  "$(init "$shelf/Shop Docs" '"\(.ok)|\(.name)|\(.repo)"')|$(made "$shelf/Shop Docs")"
+
 # Without the OpenSpec CLI.
 rm "$sandbox/bin/openspec"
 expect "says how to get it" "the OpenSpec CLI is not installed|/forgerdr:setup installs it" \
   "$(bash "$bin" register "$sandbox/team-specs" | jq -r '"\(.error)|\(.fix)"')"
+expect "before it sets up a repository" "the OpenSpec CLI is not installed" "$(init "$shelf/shop-web" .error)"
 
 # The repositories of a parent folder, as the sidebar shows them under it: its first-level children that hold a .git
 # directory; a linked worktree or a submodule checkout (.git is a file) is not one, and a folder inside git has none.

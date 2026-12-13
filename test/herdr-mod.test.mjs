@@ -123,12 +123,17 @@ import {
   changeRows,
   checkoutName,
   checkoutsOf,
+  fieldsAfter,
   fieldsText,
   ideaLaunches,
   itemsOf,
   launchPlace,
+  linesOf,
   linkOf,
+  openspecInitLabel,
+  openspecInitLine,
   openspecNoteLines,
+  openspecRepos,
   pickedCheckout,
   reviewRows,
   securityLaunches,
@@ -1755,6 +1760,33 @@ test("a field keeps its first item: the rest go a field each, the last one focus
   deepStrictEqual(splitField(" 12"), { follow: [], stays: "12" });
 });
 
+test("the fields a field opens go right after it, in order, so items split in a middle field keep their place", () => {
+  /** @param {number[]} ids */
+  const fields = (ids) => ids.map((id) => ({ id }));
+  deepStrictEqual(
+    fieldsAfter(fields([0, 1, 2]), 1, fields([3, 4])).map(({ id }) => id),
+    [0, 1, 3, 4, 2],
+  );
+  deepStrictEqual(
+    fieldsAfter(fields([0, 1]), 1, fields([2])).map(({ id }) => id),
+    [0, 1, 2],
+  );
+  deepStrictEqual(
+    fieldsAfter(fields([0]), 0, []).map(({ id }) => id),
+    [0],
+  );
+});
+
+test("what was written in chat's box while the forge was read goes to an item mode's fields a line each, whole", () => {
+  deepStrictEqual(
+    [
+      "fix the login form",
+      " #12 #15\n\n https://github.com/a/b/issues/3 ",
+    ].flatMap(linesOf),
+    ["fix the login form", "#12 #15", "https://github.com/a/b/issues/3"],
+  );
+});
+
 test("a review takes pull requests of any provider, whatever the forge's mode", () => {
   deepStrictEqual(
     reviewRows(
@@ -1849,6 +1881,17 @@ test("worktrees start their dev servers unless told not to", () => {
   deepStrictEqual(startLaunches(changeRows(["a"], here), here, "/p"), [
     { argv: ["claude", "/forgerdr:workitem a"], name: "forgerdr workitem" },
   ]);
+  // Changes read from a parent folder start from it, where the skills find the repository each is in.
+  deepStrictEqual(
+    startLaunches(changeRows(["add-cart"], here, "/work/mall"), here, "/p"),
+    [
+      {
+        argv: ["claude", "/forgerdr:workitem add-cart"],
+        folder: "/work/mall",
+        name: "forgerdr workitem",
+      },
+    ],
+  );
 });
 
 test("Start work tells what keeps OpenSpec from working in the forge, a line for each kind and text with its fix", () => {
@@ -1897,6 +1940,43 @@ test("Start work tells what keeps OpenSpec from working in the forge, a line for
     ],
   );
   deepStrictEqual(openspecNoteLines([], "/work/shop"), []);
+});
+
+test("Start work offers to init OpenSpec in the repositories a folder's failure names, and says how the init went", () => {
+  const api = { name: "shop-api", path: "/work/shop/shop-api" };
+  deepStrictEqual(
+    openspecRepos([api, { name: "web" }, "docs", null, { path: "/x" }]),
+    [api],
+  );
+  deepStrictEqual(openspecRepos(undefined), []);
+  strictEqual(
+    openspecInitLine({
+      state: "ready",
+      value: { base: "develop", ok: true, ...api, repo: api.path },
+    }),
+    "OpenSpec is set up in shop-api: commit its new openspec/ on develop.",
+  );
+  strictEqual(
+    openspecInitLine({
+      error: "shop-api is on feature/cart, not on its base branch main.",
+      fix: "Switch it yourself (git switch main), then init it again.",
+      state: "error",
+    }),
+    "shop-api is on feature/cart, not on its base branch main. Switch it yourself (git switch main), then init it again.",
+  );
+  strictEqual(
+    openspecInitLine({
+      error: "openspec init failed in shop-api",
+      state: "error",
+    }),
+    "openspec init failed in shop-api",
+  );
+  strictEqual(openspecInitLine({ state: "loading" }), "");
+  strictEqual(openspecInitLabel("shop-api"), "Init OpenSpec in shop-api");
+  strictEqual(
+    openspecInitLabel("northwind-customer-portal-backend"),
+    "Init OpenSpec in northwind-customer-port…",
+  );
 });
 
 test("ideas start a spec session each, or one session that works them", () => {
@@ -2022,6 +2102,10 @@ test("a launch's tab opens where it says, else in the main checkout or the space
     main,
   );
   deepStrictEqual(launchPlace({ argv: [], name: "x" }, shown, main), shown);
+  deepStrictEqual(
+    launchPlace({ argv: [], folder: "/w", name: "x" }, shown, main),
+    { folder: "/w", space: "orders-18" },
+  );
 });
 
 test("a security audit runs on the checkout picked, with its work item when given", () => {
