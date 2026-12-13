@@ -695,6 +695,21 @@ const reviewPieces = () =>
           where: "round 2 · new line 12",
         }),
       ),
+    div()
+      .w(420)
+      .h(46)
+      .child(
+        fileHeader({
+          adds: 12,
+          comments: 0,
+          cutStart: "gallery-long-path",
+          dels: 3,
+          open: false,
+          path: "packages/orchard/src/harvest/schedulers/seasonal/__fixtures__/late-frost-window.test.ts",
+          status: "M",
+          viewed: div(),
+        }),
+      ),
   ]);
 
 // The security view's pieces (design 06d), with made-up data.

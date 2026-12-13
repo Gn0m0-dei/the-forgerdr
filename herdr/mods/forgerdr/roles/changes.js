@@ -645,6 +645,7 @@ export const changes = (cx) => {
           fileHeader({
             adds: row.file.adds,
             comments: row.comments,
+            cutStart: `changes-path-${row.key}`,
             dels: row.file.dels,
             open: row.open,
             path: row.file.path,
@@ -820,6 +821,7 @@ export const changes = (cx) => {
             fileHeader({
               adds: file.file.adds,
               comments: file.comments,
+              cutStart: "changes-pinned-path",
               dels: file.file.dels,
               open: file.open,
               path: file.file.path,

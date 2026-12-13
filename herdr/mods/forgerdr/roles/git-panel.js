@@ -1363,6 +1363,7 @@ export const gitPanel = (cx) => {
             fileHeader({
               adds: file.adds,
               comments: 0,
+              cutStart: `git-path-${file.path}`,
               dels: file.dels,
               open: !fileFolded(folds, file),
               path: file.path,
