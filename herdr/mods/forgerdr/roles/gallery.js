@@ -900,6 +900,20 @@ const GALLERY_SESSIONS = [
   },
 ];
 
+// A checkout crowded with AI sessions: its chip and its row draw the first golems and count the rest.
+/** @type {readonly import("herdr").Status[]} */
+const CROWD_STATES = ["done", "working", "idle", "blocked", "done", "working"];
+
+/** @type {import("../changes.js").SessionOption[]} */
+const GALLERY_CROWD = CROWD_STATES.map((status, index) => ({
+  kind: "subagent",
+  sendable: status !== "blocked",
+  status,
+  terminal: `t${index + 10}`,
+  title: `agent ${index + 1}`,
+  where: "api · main",
+}));
+
 const gitPieces = () =>
   section("GIT", [
     v_flex()
@@ -917,7 +931,11 @@ const gitPieces = () =>
             row: graphRow,
             selected: index === 1,
             sessionsAt: (top) =>
-              top === "/r/api-topic" ? GALLERY_SESSIONS : [],
+              top === "/r/api-topic"
+                ? GALLERY_SESSIONS
+                : top === "/r/api"
+                  ? GALLERY_CROWD
+                  : [],
             subject: GALLERY_SUBJECTS[index] ?? "",
           }),
         ),
@@ -933,7 +951,7 @@ const gitPieces = () =>
           mark: "↓2 ↑1",
           name: "main",
           remote: false,
-          sessions: [],
+          sessions: GALLERY_CROWD,
           worktree: "api",
         }),
       )

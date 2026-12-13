@@ -16,6 +16,7 @@ import {
 
 /** @typedef {import("./changes.js").Discard} Discard */
 /** @typedef {import("./changes.js").SessionOption} SessionOption */
+/** @typedef {import("herdr").Status} Status */
 /** @typedef {import("./changes.js").TreeRepo} TreeRepo */
 /** @typedef {import("./ide.js").Editor} Editor */
 /** @typedef {import("./round.js").DiffFile} DiffFile */
@@ -1081,6 +1082,60 @@ export const CHIP_ROW = Object.freeze({
   text: CHIP_TEXT,
 });
 
+// How many golems a chip or a branch row draws before it only counts the rest: more crowd its name out.
+export const GOLEMS_SHOWN = 3;
+
+// Which golems are drawn first: those waiting on the human, then those at work.
+/** @type {readonly Status[]} */
+const GOLEM_ORDER = ["blocked", "working", "idle", "done"];
+
+/** @type {Record<Status, string>} */
+const GOLEM_WORDS = {
+  blocked: "needs you",
+  done: "done",
+  idle: "ready",
+  working: "at work",
+};
+
+/** @param {SessionOption} session */
+const golemRank = ({ status }) => GOLEM_ORDER.indexOf(status);
+
+/**
+ * The golems a chip or a branch row draws, those waiting on the human first and then those at work, and the ones it
+ * only counts.
+ * @param {readonly SessionOption[]} sessions
+ * @returns {{ shown: SessionOption[], more: SessionOption[] }}
+ */
+export const golemsShown = (sessions) => {
+  const ranked = sessions.toSorted((a, b) => golemRank(a) - golemRank(b));
+  return {
+    more: ranked.slice(GOLEMS_SHOWN),
+    shown: ranked.slice(0, GOLEMS_SHOWN),
+  };
+};
+
+/**
+ * What the count of the golems a row does not draw says on a hover: how many, and how many of them in each state.
+ * @param {readonly SessionOption[]} more golemsShown's
+ */
+export const golemsMoreWords = (more) => {
+  const states = GOLEM_ORDER.flatMap((status) => {
+    const count = more.filter((one) => one.status === status).length;
+    return count ? [`${count} ${GOLEM_WORDS[status]}`] : [];
+  });
+  return `${counted(more.length, "more AI session")} here: ${states.join(", ")}`;
+};
+
+/**
+ * How wide a row's golems are: the ones it draws, and the count of the rest.
+ * @param {number} count how many AI sessions are at work there
+ */
+const golemsWidth = (count) =>
+  Math.min(count, GOLEMS_SHOWN) * (CHIP_ROW.inner + CHIP_ROW.golem) +
+  (count > GOLEMS_SHOWN
+    ? CHIP_ROW.inner + `+${count - GOLEMS_SHOWN}`.length * CHIP_ROW.glyph
+    : 0);
+
 /** Where a branch chip spans across its row. @typedef {{ chip: Chip, from: number, to: number }} ChipSpan */
 
 /** @param {Chip} chip */
@@ -1099,9 +1154,7 @@ const chipWidth = (chip, golems) => {
       chip.name.length * CHIP_ROW.glyph +
       (open === null
         ? 0
-        : CHIP_ROW.inner +
-          CHIP_ROW.mark +
-          golems(open) * (CHIP_ROW.inner + CHIP_ROW.golem)),
+        : CHIP_ROW.inner + CHIP_ROW.mark + golemsWidth(golems(open))),
   );
 };
 
