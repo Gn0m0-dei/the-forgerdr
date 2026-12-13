@@ -43,7 +43,6 @@ const readProps = props;
 
 const DIALOG = Object.freeze({ height: 620, kind: "dialog", width: 720 });
 
-// The providers' names, as the dialog says them.
 /** @type {Partial<Record<ModeKind, string>>} */
 const PROVIDER = Object.freeze({
   azure: "Azure DevOps",
@@ -51,7 +50,7 @@ const PROVIDER = Object.freeze({
   gitlab: "GitLab",
 });
 
-// The modes, in the order the dialog lists them, each with what it means in a line.
+// In the order the dialog lists them.
 const MODES = Object.freeze([
   {
     about: "Say what you want; the design stays in the conversation.",
@@ -114,7 +113,6 @@ export const modeDialog = (cx) => {
   let saving = "";
   // Whether the forge's work comes from another backlog than its origin's, which an origin elsewhere always needs.
   let otherBacklog = false;
-  // Each provider's backlog field, with the URL it takes for an example.
   const backlogField = {
     azure: InputState.new({ placeholder: "https://dev.azure.com/org/project" }),
     github: InputState.new({ placeholder: "https://github.com/owner/repo" }),

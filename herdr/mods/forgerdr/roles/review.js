@@ -1238,7 +1238,6 @@ export const review = (cx) => {
   };
 
   return {
-    // The view and its session go together: closing the view ends the session working out of sight.
     close: () => {
       following?.cancel();
       inbox?.cancel();

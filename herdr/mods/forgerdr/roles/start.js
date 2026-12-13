@@ -1,13 +1,14 @@
 // Start work (design 12–12e, after the forge's mode): a forge's work started as the forgerdr skills a human would type,
 // as its mode takes it (roles/mode.js). Chat asks what to work on; GitHub and GitLab take issues by URL or #number and
 // Azure DevOps work items by URL or id, an id completed with its backlog, a field each and + for one more, as Review
-// takes pull requests; OpenSpec lists its changes to tick and takes new ones to spec. The work starts here or each in
-// a worktree (/forgerdr:workitem or /forgerdr:worktree), manual or auto, in one session of the space shown; a new
-// change opens a spec session in the main checkout. Review, the same in every mode, opens a review per pull request URL
-// of any provider, each in a tab of its own beside its review view, as the review key does. Security audits one of the
-// forge's checkouts, picked, with its work item when given: its security session parked behind its view, as
-// /forgerdr:security in the app does. The preview says what each item starts and skips what it cannot, saying why. ⌘↵
-// starts it all, Esc or Cancel leaves.
+// takes pull requests; OpenSpec lists its changes to tick and takes new ones to spec, and where it finds no OpenSpec it
+// offers to init it in each repository it can be set up in, one at a time. The work starts here or each in a worktree
+// (/forgerdr:workitem or /forgerdr:worktree), manual or auto, in one session of the space shown; a new change opens a
+// spec session in the main checkout. Review, the same in every mode, opens a review per pull request URL of any
+// provider, each in a tab of its own beside its review view, as the review key does. Security audits one of the forge's
+// checkouts, picked, with its work item when given: its security session parked behind its view, as /forgerdr:security
+// in the app does. The preview says what each item starts and skips what it cannot, saying why. ⌘↵ starts it all, Esc
+// or Cancel leaves.
 import {
   h_flex,
   Input,

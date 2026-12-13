@@ -31,7 +31,7 @@ import { motionOn } from "../kit/tokens.js";
 /** @type {() => Notification | null} */
 const readProps = props;
 
-// Three steps in and out, 90 ms each (design 11, TOAST IN / OUT).
+// In and out alike (design 11, TOAST IN / OUT).
 const STEP = Object.freeze({ count: 3, ms: 90 });
 
 /** @type {Record<string, { tone: Tone, mood: Mood }>} */

@@ -171,7 +171,6 @@ export const newWorktree = (cx) => {
   item.on("submit", (_event, cx) => create(cx));
   title.on("submit", (_event, cx) => create(cx));
   item.focus();
-  // The dialog takes the keyboard a moment after it opens.
   cx.timer.after(WAIT.focusMs, () => item.focus());
 
   const loading =

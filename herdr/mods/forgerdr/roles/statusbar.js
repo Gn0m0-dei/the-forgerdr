@@ -5,7 +5,7 @@
 // few hours; the first time it finds one, the gnome's notice (roles/news.js) opens by itself, and FORGERDR x.y.z opens it
 // again. Nothing is applied without its Update now.
 // It shows only the windows still running, so with no session it shows no heat. The first time in a reset period that a
-// window crosses 80 % and then 95 %, the gnome says so in a notification.
+// window crosses its warning step and then its danger one (usage.js THRESHOLD), the gnome says so in a notification.
 import { h_flex } from "gpui-base";
 import { div } from "gpui-kit";
 import { checking, notify, openOverlay, run, updates } from "herdr";
