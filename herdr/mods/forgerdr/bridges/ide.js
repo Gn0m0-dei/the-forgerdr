@@ -42,6 +42,7 @@ import { readChanges } from "./changes.js";
 import { followFolder } from "./follow.js";
 import { readFolders, readSpacesGit } from "./git.js";
 import { nodeIn, showPanel } from "./layout.js";
+import { logError } from "./log.js";
 import { readTerminals } from "./terminals.js";
 
 /** @typedef {import("gpui-kit").AsyncContext} AsyncContext */
@@ -191,7 +192,7 @@ export const openInIde = async (checkout, path) => {
   try {
     await orderOpen(checkout, path);
   } catch (error) {
-    console.error(`forgerdr: ${path} could not be opened in the IDE`, error);
+    logError(`${path} could not be opened in the IDE`, error);
     notify({
       body: Error.isError(error) ? error.message : String(error),
       level: "error",
@@ -218,10 +219,10 @@ const detectEditors = async () => {
     const text = await ide(["editors"]);
     const editors = parseEditors(text);
     if (editors.length === 0 && text.trim() !== "[]")
-      console.error("forgerdr: the editors installed do not read", text);
+      logError("the editors installed do not read", text);
     return editors;
   } catch (error) {
-    console.error("forgerdr: the editors installed could not be told", error);
+    logError("the editors installed could not be told", error);
     return [];
   }
 };
@@ -247,7 +248,7 @@ export const openInEditor = async ({ id, name }, path) => {
   try {
     await ide(["open", id, path]);
   } catch (error) {
-    console.error(`forgerdr: ${path} could not be opened in ${name}`, error);
+    logError(`${path} could not be opened in ${name}`, error);
     notify({
       body: Error.isError(error) ? error.message : String(error),
       level: "error",
@@ -267,15 +268,9 @@ export const lookServers = async (checkout) => {
     const text = await ide(["servers", checkout]);
     const servers = parseServers(text);
     if (servers.length || text.trim() === "[]") return servers;
-    console.error(
-      `forgerdr: the language servers ${checkout} lacks do not read`,
-      text,
-    );
+    logError(`the language servers ${checkout} lacks do not read`, text);
   } catch (error) {
-    console.error(
-      `forgerdr: the language servers ${checkout} lacks could not be told`,
-      error,
-    );
+    logError(`the language servers ${checkout} lacks could not be told`, error);
   }
   return null;
 };
@@ -287,13 +282,11 @@ export const lookServers = async (checkout) => {
  */
 export const readHiddenServers = () => {
   try {
-    const text = localStorage.getItem(STORE.hidden);
-    return text === null ? {} : hiddenServersOf(JSON.parse(text));
-  } catch (error) {
-    console.error(
-      "forgerdr: the language servers hidden could not be read",
-      error,
+    return hiddenServersOf(
+      JSON.parse(localStorage.getItem(STORE.hidden) ?? "{}"),
     );
+  } catch (error) {
+    logError("the language servers hidden could not be read", error);
     return {};
   }
 };
@@ -306,16 +299,13 @@ export const keepHiddenServers = (hidden) => {
   try {
     localStorage.setItem(STORE.hidden, JSON.stringify(hidden));
   } catch (error) {
-    console.error(
-      "forgerdr: the language servers hidden could not be kept",
-      error,
-    );
+    logError("the language servers hidden could not be kept", error);
   }
 };
 
 /** @param {string} why @returns {IdeRun} */
 const failed = (why) => {
-  console.error(`forgerdr: ${why}`);
+  logError("ide", why);
   return { step: IDE_STEP.failed, why };
 };
 
@@ -377,12 +367,12 @@ export const publishIdePanel = (panel) => {
  */
 export const readIdeState = async (folder, name) => {
   const text = await readTextFile(`${folder}/${name}.json`).catch((error) => {
-    console.error(`forgerdr: the state of ${name} could not be read`, error);
+    logError(`the state of ${name} could not be read`, error);
     return null;
   });
   const state = parseIdeState(text);
   if (text !== null && state === null)
-    console.error(`forgerdr: the state of ${name} does not read`, text);
+    logError(`the state of ${name} does not read`, text);
   return state;
 };
 

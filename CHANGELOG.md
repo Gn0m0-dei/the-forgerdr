@@ -9,6 +9,7 @@ All notable changes to this project are documented here. The format follows
 ### Added
 
 - After every Write, Edit or MultiEdit, the agent is told of each comment it just added that repeats the code below it or is commented-out code, and of a comment it left in place above code it changed, with the line and the comment, so it removes or updates it in the same edit. It only warns, never blocks. `hooks/comment-check.sh --all <file>...` lists the same candidates over whole files.
+- The herdr app's mod writes every error it catches to `~/.local/state/forgerdr/mod.log`, which keeps the last 500, besides the console nobody sees in the app, so a view that misbehaves, such as Changes stuck on `reading its changes…`, leaves a trace to read.
 
 ### Changed
 

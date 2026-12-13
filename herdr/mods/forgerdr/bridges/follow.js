@@ -1,6 +1,7 @@
 // A state folder forgerdr's scripts write (the inbox, the floor's flows), read again on every change in it: a mod cannot
 // list a folder, so a script reads it, and watchFolder says when to.
 import { watchFolder } from "herdr";
+import { logError } from "./log.js";
 
 /** @typedef {import("gpui-kit").AsyncContext} AsyncContext */
 /** @typedef {import("gpui-kit").Task} Task */
@@ -34,15 +35,12 @@ export const followFolder = (cx, { folder, read, what }, take) =>
         take(await read());
         cx.notify();
       } catch (error) {
-        console.error(`forgerdr: ${what} could not be read`, error);
+        logError(`${what} could not be read`, error);
       }
       try {
         await watch;
       } catch (error) {
-        console.error(
-          `forgerdr: the folder of ${what} could not be watched`,
-          error,
-        );
+        logError(`the folder of ${what} could not be watched`, error);
         await cx.sleep(RETRY);
       }
     }

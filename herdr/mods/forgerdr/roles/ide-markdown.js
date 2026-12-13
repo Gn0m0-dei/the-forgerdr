@@ -6,6 +6,7 @@ import { TextView, v_flex } from "gpui-base";
 import { checking, readTextFile, watchFolder } from "herdr";
 import { readIdePanel } from "../bridges/ide.js";
 import { nodeIn, panelOnShow, shownLayout } from "../bridges/layout.js";
+import { logError } from "../bridges/log.js";
 import { folderOf, IDE_NODE, ideMarkdownPath, namesFile } from "../ide.js";
 import { wrapped } from "../kit/text.js";
 import { tokens } from "../kit/tokens.js";
@@ -47,7 +48,7 @@ const readMarkdown = async (path) => {
       ? { line: `${path} is not there any more.`, markdown: "" }
       : { line: "", markdown: text };
   } catch (error) {
-    console.error(`forgerdr: ${path} could not be read`, error);
+    logError(`${path} could not be read`, error);
     return {
       line: `${path} cannot be shown here (${String(error)}): read it in ttt.`,
       markdown: "",
@@ -99,10 +100,7 @@ export const ideMarkdown = (cx) => {
         try {
           read = namesFile(await watch, file);
         } catch (error) {
-          console.error(
-            `forgerdr: the folder of ${file} could not be watched`,
-            error,
-          );
+          logError(`the folder of ${file} could not be watched`, error);
           await task.sleep(RETRY);
           read = true;
         }

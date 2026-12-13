@@ -9,6 +9,7 @@ import { h_flex, TextView, v_flex } from "gpui-base";
 import { checking, closeOverlay, openOverlay, props, spaces } from "herdr";
 import { readFolders, readSpacesGit } from "../bridges/git.js";
 import { readGnomes } from "../bridges/gnomes.js";
+import { logError } from "../bridges/log.js";
 import { readNames } from "../bridges/names.js";
 import { applyUpdate, finishInTab, followUpdate } from "../bridges/update.js";
 import { groupForges, lookKeyOf } from "../forges.js";
@@ -144,7 +145,7 @@ export const news = (cx) => {
     // apply goes on by itself, and the state tells the rest.
     cx.spawn(async (task) => {
       const ok = await applyUpdate().catch((error) => {
-        console.error("forgerdr: forge-update.sh apply could not run", error);
+        logError("forge-update.sh apply could not run", error);
         return false;
       });
       starting = starting && ok;

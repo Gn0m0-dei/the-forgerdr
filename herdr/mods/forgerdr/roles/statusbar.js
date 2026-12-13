@@ -9,6 +9,7 @@
 import { h_flex } from "gpui-base";
 import { div } from "gpui-kit";
 import { checking, notify, openOverlay, run, updates } from "herdr";
+import { logError } from "../bridges/log.js";
 import { checkUpdate, followUpdate } from "../bridges/update.js";
 import { readUsage, watchUsage } from "../bridges/usage.js";
 import { forgerdrChip, quietButton, updateChip } from "../kit/buttons.js";
@@ -104,7 +105,7 @@ const saveAnnounced = (version) => {
 
 const lookForRelease = () =>
   checkUpdate().catch((error) =>
-    console.error("forgerdr: forge-update.sh check could not run", error),
+    logError("forge-update.sh check could not run", error),
   );
 
 // The profile, lit while it is the one in use, opens its forge heat.

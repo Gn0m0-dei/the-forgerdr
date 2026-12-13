@@ -13,6 +13,7 @@ import {
   props,
   readTextFile,
 } from "herdr";
+import { logError } from "../bridges/log.js";
 import { checkUpdate, readUpdate } from "../bridges/update.js";
 import { keyCaps } from "../format.js";
 import { KEY_BUTTON, kbdHint, keyButton } from "../kit/buttons.js";
@@ -28,6 +29,7 @@ import { openNews } from "./news.js";
 /** @typedef {import("gpui-kit").AsyncContext} AsyncContext */
 /** @typedef {import("gpui-kit").Context} Context */
 /** @typedef {import("gpui-kit").Task} Task */
+/** @typedef {import("../manual.js").Binding} Binding */
 /** @typedef {import("../manual.js").ManualRow} ManualRow */
 /** @typedef {import("../manual.js").ManualSection} ManualSection */
 /** @typedef {import("../update.js").CheckState} CheckState */
@@ -79,7 +81,7 @@ const parseManifest = JSON.parse;
  */
 const readOrNull = (path) =>
   readTextFile(path).catch((error) => {
-    console.error(`forgerdr: the manual could not read ${path}`, error);
+    logError(`the manual could not read ${path}`, error);
     return null;
   });
 
@@ -96,6 +98,20 @@ export const manual = (cx) => {
   let check = CHECK.idle;
   /** @type {Task | null} */
   let looking = null;
+  // The rows of the bindings last read, made again only when they change: one that does not read is logged once, not on
+  // every redraw.
+  let bindingsRead = "";
+  /** @type {ManualRow[]} */
+  let bindingRows = [];
+  /** @param {Binding[]} bindings */
+  const rowsOf = (bindings) => {
+    const read = JSON.stringify(bindings);
+    if (read !== bindingsRead) {
+      bindingsRead = read;
+      bindingRows = keyRows(bindings, logError);
+    }
+    return bindingRows;
+  };
   const search = InputState.new({ placeholder: "Search keys and commands" });
   search.on("change", (_event, cx) => {
     query = search.value();
@@ -114,10 +130,7 @@ export const manual = (cx) => {
         try {
           version = parseManifest(manifest ?? "{}").version ?? "";
         } catch (error) {
-          console.error(
-            "forgerdr: the manual could not read plugin.json",
-            error,
-          );
+          logError("the manual could not read plugin.json", error);
         }
         cx.notify();
       });
@@ -128,7 +141,7 @@ export const manual = (cx) => {
     cx.notify();
     looking = cx.spawn(async (cx) => {
       const ran = await checkUpdate().catch((error) => {
-        console.error("forgerdr: forge-update.sh check could not run", error);
+        logError("forge-update.sh check could not run", error);
         return false;
       });
       const { state } = await readUpdate();
@@ -220,7 +233,7 @@ export const manual = (cx) => {
   /** @param {Context} _cx */
   const render = (_cx) => {
     const k = tokens();
-    const rows = filterRows([...keyRows(keys()), ...commands], query);
+    const rows = filterRows([...rowsOf(keys()), ...commands], query);
     const found = query.trim() !== "";
     /** @param {ManualSection} section */
     const of = (section) => rows.filter((row) => row.section === section);
