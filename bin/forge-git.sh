@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # The git of the Git panel of the forgerdr mod: a repository's refs and graph, a commit's diff, and the closed list of
-# operations the panel offers. Reads write nothing under .git (no index refresh, no lock, no fsmonitor cookie), which
-# the Changes panel watches.
+# operations the panel offers, the Changes panel's discards among them. Reads write nothing under .git (no index
+# refresh, no lock, no fsmonitor cookie), which the Changes panel watches.
 #   refs <repo>              JSON {repo, base, origin, head: {<top>: {branch, sha, op, conflicts}}, local: [{name, sha,
 #                            upstream, ahead, behind, worktree, held, merged}], remote: [{name, sha}], tags: [{name, sha}],
 #                            stashes: [{ref, sha, message}]}. A branch whose upstream origin deleted has none.
@@ -30,13 +30,39 @@
 #                              cherry-pick <commit> | revert <commit> | reset <soft|mixed|hard> <commit> |
 #                              stash-apply <stash> <sha> | stash-drop <stash> <sha> (refused when the stash at that
 #                              place is no longer the commit read: every checkout and session shares the stack) |
-#                              ours <path> | theirs <path> | resolve <path> | continue | abort
+#                              ours <path> | theirs <path> | resolve <path> | continue | abort |
+#                              discard <path> | discard-hunk <path> <hunk file>
 #                            switch, delete and delete-force given the linked worktree that has the branch open remove
 #                            it first, as bin/forge-worktree-remove.sh does, which refuses uncommitted work; never the
 #                            main checkout, nor the checkout acted in. Before it goes, switch is refused when the
 #                            checkout acted in is in the middle of an operation or would lose local changes, and delete
 #                            when it would not delete the branch. delete takes a branch the base holds whatever HEAD is
 #                            on (nothing is lost), else as git branch -d does.
+#                            discard and discard-hunk throw away what the Changes panel shows of a file, its diff from
+#                            HEAD to what the checkout holds (bin/forge-changes.sh diff); the checkout is the one the
+#                            file is in, a submodule's own for a file there, and the path is from its top. discard takes
+#                            all of it: a file HEAD has goes back to HEAD's, staged and not; a new one, untracked or
+#                            added, is deleted and leaves the index; a link is a link, never what it leads to.
+#                            discard-hunk takes one hunk, which the hunk file holds as the panel showed it: its @@ line
+#                            whole, then its lines with their " ", "-" or "+", each ending in a newline; lines that
+#                            start with "\" and empty ones are left out of the comparison, and a line past 4000
+#                            characters is cut as the panel's diff cuts it. The hunk is found in the file's diff read
+#                            again, else refused as changed since it was shown. The one hunk of a new file is all of
+#                            it: the file goes as discard has it go. A file HEAD has loses the hunk from the checkout's
+#                            file alone when nothing of the file is staged (the index holds HEAD's), from the index too
+#                            when all of it is (the index holds the checkout's); a file staged in part, and one whose
+#                            type changed (a file turned link), are refused, and git apply --check goes first, so
+#                            nothing is left half done. A path with a line break in it, one that leads out of the
+#                            checkout (absolute, through .. or a linked folder), a submodule, a folder, a file in
+#                            conflict and one with no changes are refused. Before anything goes, a folder of its own
+#                            keeps it, under ${XDG_STATE_HOME:-~/.local/state}/forgerdr/changes/discarded, both the
+#                            user's alone (700), as are forgerdr/ and changes/ when this makes them (ones already there
+#                            keep their mode); it is named <UTC time>-<checkout's folder>-<path made safe>.<random> and
+#                            holds before, the file as it was, bytes and all, when it was there; staged, what the index
+#                            held, when it was neither HEAD's nor the file's; discarded.patch, what went as git apply
+#                            takes it back: the file's diff from HEAD, binary too, or the hunk with its file's header.
+#                            When git cannot read the file, or any of it cannot be kept, nothing goes and no folder is
+#                            left. The answer, alone on stdout, is that folder's path.
 #                            git's own words for one, on stderr, never an editor or a prompt: what talks to origin runs
 #                            with GIT_TERMINAL_PROMPT=0. Exits 0 when done, 3 when origin asked for credentials nobody
 #                            can type here (the panel offers a terminal), 1 otherwise.
@@ -53,6 +79,14 @@ readonly DIFF_BYTES="${FORGE_GIT_DIFF_BYTES:-4194304}"
 readonly LINE_MAX=4000
 # A read that writes nothing under .git: no index refresh, no lock, no fsmonitor cookie.
 readonly READ=(--no-optional-locks -c core.fsmonitor=false -c core.quotePath=false)
+# How bin/forge-changes.sh diff prints a file's changes, which the Changes panel shows.
+readonly SHOWN=(--no-color --no-ext-diff --no-textconv --src-prefix=a/ --dst-prefix=b/)
+# git diff --no-index's exit when the two sides differ, which is no failure.
+readonly DIFFERS=1
+# The mode git gives a submodule's entry.
+readonly GITLINK=160000
+# How many bytes of a path a backup's name keeps.
+readonly NAME_PART_MAX=80
 readonly USAGE="usage: forge-git.sh refs <repo> | graph <repo> <skip> <max> | show <repo> <sha> | fetch <repo> \
 | run <checkout> <op> [<arg>...]"
 # The exit when origin asked for credentials that nobody can type here.
@@ -329,6 +363,186 @@ switchable() {
   git -C "$top" read-tree -m -u -n HEAD "refs/heads/$branch" || forge_die "the switch would overwrite changes in $top; the worktree stays"
 }
 
+# HEAD's commit, or the empty tree when the checkout has none yet: what its changes are read from.
+head_of() {
+  git -C "$1" rev-parse --verify -q 'HEAD^{commit}' || git -C "$1" hash-object -t tree /dev/null
+}
+
+# Dies unless a path given for a checkout stays in it: not absolute, no .. step, and the nearest folder on its way that
+# is there, a link to a folder followed, inside the checkout's top.
+inside() {
+  local top="$1" path="$2" folder real
+  case "/$path/" in //* | */../*) forge_die "$path leads out of $top" ;; esac
+  folder="$(dirname -- "$path")"
+  while [ ! -d "$top/$folder" ]; do folder="$(dirname -- "$folder")"; done
+  real="$(cd "$top/$folder" && pwd -P)"
+  case "$real/" in "$(cd "$top" && pwd -P)"/*) ;; *) forge_die "$path leads out of $top" ;; esac
+}
+
+# Whether a path is a submodule, in the index or in HEAD.
+gitlink() {
+  local entry
+  while IFS= read -r -d '' entry; do
+    [ "${entry%% *}" != "$GITLINK" ] || [ "${entry#*$'\t'}" != "$2" ] || return 0
+  done < <(git -C "$1" --literal-pathspecs ls-files -s -z -- "$2"
+    git -C "$1" --literal-pathspecs ls-tree -z HEAD -- "$2" 2>/dev/null)
+  return 1
+}
+
+# The two letters git status gives a file of a checkout, the index's then the checkout's (?? when it is untracked);
+# dies when the path holds a line break, leads out of the checkout, is a submodule or a folder, is in conflict or has no
+# changes.
+file_state() {
+  local top="$1" path="$2" entry
+  # Where it leads could not be told: $(dirname) drops the line breaks it ends with.
+  case "$path" in *$'\n'*) forge_die "a path with a line break in it is refused: discard it in a terminal" ;; esac
+  inside "$top" "$path"
+  ! gitlink "$top" "$path" || forge_die "$path is a submodule: discard its changes in its own checkout"
+  [ ! -d "$top/$path" ] || [ -L "$top/$path" ] || forge_die "$path is a folder: discard its files one by one"
+  while IFS= read -r -d '' entry; do
+    [ "${entry:3}" = "$path" ] || continue
+    case "${entry:0:2}" in DD | AA | *U*) forge_die "$path is in conflict: resolve it first" ;; esac
+    printf '%s\n' "${entry:0:2}"
+    return
+  done < <(git -C "$top" --literal-pathspecs status --porcelain=v1 -z --untracked-files=all --no-renames -- "$path")
+  forge_die "$path has no changes in $top"
+}
+
+# Writes a file's diff as bin/forge-changes.sh diff prints it, from HEAD to what the checkout holds, a new file's against
+# nothing; dies when git could not read it. Arguments: the checkout's top, what its changes are read from (head_of), the
+# path, its state (file_state), the file to write, then git diff's own options.
+file_diff() {
+  local top="$1" from="$2" path="$3" state="$4" out="$5" status=0
+  shift 5
+  if [ "$state" = "??" ]; then
+    read_git "$top" diff --no-index "${SHOWN[@]}" "$@" -- /dev/null "$path" > "$out" || status=$?
+  else
+    read_git "$top" --literal-pathspecs diff "${SHOWN[@]}" --no-renames "$@" "$from" -- "$path" > "$out" || status=$?
+  fi
+  # git diff --no-index exits DIFFERS when it could not read the file too, and a new file always has a diff.
+  if [ "$status" -gt "$DIFFERS" ] || { [ "$state" = "??" ] && [ ! -s "$out" ]; }; then
+    forge_die "could not read the changes of $path: nothing was discarded"
+  fi
+}
+
+# Which hunk of a diff, counted from 1, a hunk file holds as the panel showed it; nothing when none is. Lines that start
+# with "\" (no newline at the end, the diff cut) and empty ones are left out on both sides: the panel keeps neither.
+# Compared as strings, line by line, a hunk dropped at its first line that differs.
+hunk_number() {
+  LC_ALL=C awk '
+    function kept() { return $0 != "" && substr($0, 1, 1) != "\\" }
+    function check() { if (n && same && at == wanted) { print n; found = 1; exit } }
+    FILENAME == ARGV[1] { if (kept()) want[++wanted] = $0 ""; next }
+    /^@@ / { check(); n++; at = 0; same = 1 }
+    n && same && kept() { at++; same = at <= wanted && ($0 "") == want[at] }
+    END { if (!found) check() }' "$1" "$2"
+}
+
+# A diff's header, but for a change of mode, which no hunk holds, and its hunk of a number.
+one_hunk() {
+  LC_ALL=C awk -v want="$1" '/^@@ / { n++ } !n && /^(old|new) mode / { next } !n || n == want' "$2"
+}
+
+# A name made safe for a file's: what is no letter, digit, dot, dash or underscore becomes an underscore; NAME_PART_MAX bytes
+# at most.
+safe() {
+  printf '%s' "$1" | LC_ALL=C tr -c 'A-Za-z0-9._-' '_' | cut -c "1-$NAME_PART_MAX"
+}
+
+# Makes the folder a discard keeps what goes in, named by the time, the checkout and the path, and unlike any other,
+# under ${XDG_STATE_HOME:-~/.local/state}/forgerdr/changes/discarded, the user's alone. The folders on the way that this
+# makes are the user's alone too; the ones already there are left as they are. Prints it.
+backup_folder() {
+  local top="$1" path="$2" folder="${XDG_STATE_HOME:-$HOME/.local/state}" name
+  mkdir -p "$folder" || return 1
+  for name in forgerdr changes discarded; do
+    folder="$folder/$name"
+    [ -d "$folder" ] || mkdir -m 700 "$folder" || [ -d "$folder" ] || return 1
+  done
+  chmod 700 "$folder" \
+    && mktemp -d "$folder/$(date -u +%Y%m%dT%H%M%SZ)-$(safe "${top##*/}")-$(safe "$path").XXXXXX"
+}
+
+# Dies, nothing discarded yet, when what goes could not be kept, taking away the folder made for it.
+unkept() {
+  rm -rf "$2"
+  forge_die "could not keep $1 in $2: nothing was discarded"
+}
+
+# Keeps what is about to go of a file in a folder made for it: before, the file as it was, when it is there; staged,
+# what the index holds, when it is neither HEAD's file nor the checkout's; discarded.patch, the patch of what goes.
+# Prints the folder; dies when any of it cannot be kept, before anything goes.
+keep() {
+  local top="$1" path="$2" state="$3" patch="$4" backup
+  backup="$(backup_folder "$top" "$path")" || forge_die "could not make a folder to keep $path in: nothing was discarded"
+  [ ! -e "$top/$path" ] && [ ! -L "$top/$path" ] || cp -RP "$top/$path" "$backup/before" || unkept "$path" "$backup"
+  case "$state" in
+    [MAT][MTD]) git -C "$top" cat-file blob ":0:$path" > "$backup/staged" || unkept "$path" "$backup" ;;
+  esac
+  cp "$patch" "$backup/discarded.patch" || unkept "$path" "$backup"
+  printf '%s\n' "$backup"
+}
+
+# Throws away all of a file's changes, kept first with their patch; prints where they were kept.
+throw_away() {
+  local top="$1" path="$2" state="$3" patch="$4"
+  keep "$top" "$path" "$state" "$patch" > "$scratch/kept"
+  case "$state" in
+    "??") rm -f -- "$top/$path" ;;
+    A? | ?A) change "$top" --literal-pathspecs rm -q -f -- "$path" >&2 ;;
+    *) change "$top" --literal-pathspecs restore --source=HEAD --staged --worktree -- "$path" >&2 ;;
+  esac
+  cat "$scratch/kept"
+}
+
+discard() {
+  local top="$1" path="$2" state
+  state="$(file_state "$top" "$path")"
+  file_diff "$top" "$(head_of "$top")" "$path" "$state" "$scratch/patch" --binary
+  throw_away "$top" "$path" "$state" "$scratch/patch"
+}
+
+# Throws away the hunk of a file HEAD has, which the diff read holds at a number, kept first: from the checkout's file
+# alone when nothing of the file is staged, from the index too when all of it is; prints where it was kept.
+take_hunk() {
+  local top="$1" path="$2" state="$3" from="$4" number="$5" where=()
+  # Stat times brought up to date, or git apply --index would take a file the index holds as changed.
+  git -C "$top" update-index -q --refresh >/dev/null 2>&1 || true
+  if ! git -C "$top" --literal-pathspecs diff --cached --quiet "$from" -- "$path"; then
+    git -C "$top" --literal-pathspecs diff --quiet -- "$path" || forge_die "$path has changes staged and changes that \
+are not: discard the whole file, or stage or unstage all of it first"
+    where=(--index)
+  fi
+  one_hunk "$number" "$scratch/diff" > "$scratch/hunk.patch"
+  git -C "$top" apply --check -R --whitespace=nowarn ${where[@]+"${where[@]}"} "$scratch/hunk.patch" \
+    || forge_die "this hunk no longer comes off $path cleanly: look again"
+  keep "$top" "$path" "$state" "$scratch/hunk.patch" > "$scratch/kept"
+  change "$top" apply -R --whitespace=nowarn ${where[@]+"${where[@]}"} "$scratch/hunk.patch" >&2
+  cat "$scratch/kept"
+}
+
+discard_hunk() {
+  local top="$1" path="$2" hunk="$3" state from number
+  [ -f "$hunk" ] && [ -r "$hunk" ] || forge_die "no hunk to read in $hunk"
+  # awk would take a name with = in it for an assignment, and - for what it reads.
+  case "$hunk" in /*) ;; *) hunk="./$hunk" ;; esac
+  state="$(file_state "$top" "$path")"
+  # Its diff deletes one file and adds another of the same name.
+  case "$state" in T? | ?T) forge_die "$path changed its type: discard the whole file" ;; esac
+  from="$(head_of "$top")"
+  file_diff "$top" "$from" "$path" "$state" "$scratch/diff"
+  forge_cut_diff "$DIFF_MAX" "$DIFF_BYTES" "$LINE_MAX" < "$scratch/diff" > "$scratch/shown"
+  number="$(hunk_number "$hunk" "$scratch/shown")"
+  [ -n "$number" ] || forge_die "this hunk changed since it was shown: look again"
+  case "$state" in
+    # A new file's one hunk is all of it.
+    "??" | A? | ?A)
+      file_diff "$top" "$from" "$path" "$state" "$scratch/patch" --binary
+      throw_away "$top" "$path" "$state" "$scratch/patch" ;;
+    *) take_hunk "$top" "$path" "$state" "$from" "$number" ;;
+  esac
+}
+
 # Dies unless an operation was given exactly so many arguments.
 takes() {
   [ "$1" -eq "$2" ] || forge_die "$3 takes $1 argument(s)"
@@ -341,7 +555,8 @@ run_op() {
   op="$2"
   shift 2
   case "$op" in
-    ours | theirs | resolve) takes 1 $# "$op" ;;
+    ours | theirs | resolve | discard) takes 1 $# "$op" ;;
+    discard-hunk) takes 2 $# "$op" ;;
     *) plain "$@" ;;
   esac
   case "$op" in
@@ -393,6 +608,8 @@ run_op() {
     # A path as it is: -- stops options, not pathspec magic (a file named :!x would be every path but x).
     ours | theirs) change "$top" --literal-pathspecs checkout "--$op" -- "$1" ;;
     resolve) change "$top" --literal-pathspecs add -- "$1" ;;
+    discard) discard "$top" "$1" ;;
+    discard-hunk) discard_hunk "$top" "$1" "$2" ;;
     continue | abort)
       takes 0 $# "$op"
       state="$(op_of "$top")"

@@ -411,5 +411,236 @@ quiet git_ run "$ops" delete-remote v9 || true
 expect "delete-remote deletes a branch, never a tag of the same name" "$first_sha" \
   "$(git --git-dir="$origin" rev-parse --verify -q refs/tags/v9)"
 
+# Discarding a file's changes, or one hunk of them, as the Changes panel shows them: what goes is kept first, in a
+# folder of its own under the state folder, which the answer names.
+discarded="$sandbox/state/forgerdr/changes/discarded"
+library="$sandbox/library"
+git init -q "$library"
+(cd "$library" && commit "library" lib.txt)
+desk="$sandbox/desk"
+git init -q "$desk"
+cd "$desk"
+seq 1 20 > numbers.txt
+printf 'kept\n' > kept.txt
+printf 'one\n' > 'with space.txt'
+git add -A && git commit -qm "desk"
+git submodule add -q "$library" library 2>/dev/null
+git commit -qm "library"
+# Lines 2 and 18 of numbers.txt changed: two hunks, three lines of context apart.
+two_hunks() {
+  awk '{ if (NR == 2) print "two"; else if (NR == 18) print "eighteen"; else print }' numbers.txt > numbers.new
+  mv numbers.new numbers.txt
+}
+# A hunk of a file as the panel shows it: its @@ line and its lines, from bin/forge-changes.sh diff.
+hunk_of() {
+  bash "$root/bin/forge-changes.sh" diff "$desk" \
+    | awk -v path="$1" -v want="$2" '
+        /^diff --git / { here = ($0 == "diff --git a/" path " b/" path); n = 0; next }
+        here && /^@@ / { n++ }
+        here && n == want' > "$sandbox/hunk"
+}
+
+printf 'changed\n' >> kept.txt
+backup="$(git_ run "$desk" discard kept.txt)"
+expect "discard puts a changed file back as HEAD has it" "" "$(git status --porcelain kept.txt)"
+expect "and answers with where it kept what went, under the state folder" "$discarded" "$(dirname "$backup")"
+expect "which is the user's alone" "$discarded" "$(find "$discarded" -maxdepth 0 -perm 700)"
+expect "the file as it was" "kept changed" "$(tr '\n' ' ' < "$backup/before" | sed 's/ $//')"
+expect "and the patch of what went" 1 "$(grep -c '^+changed$' "$backup/discarded.patch")"
+printf 'changed\n' >> kept.txt
+expect "two discards of the same file never share a folder" different \
+  "$(again="$(git_ run "$desk" discard kept.txt)" && [ "$again" != "$backup" ] && echo different)"
+expect "a file with no changes is refused, saying so" 1 "$(git_ run "$desk" discard kept.txt 2>&1 | grep -c 'no changes')"
+printf 'staged\n' >> kept.txt && git add kept.txt && printf 'unstaged\n' >> kept.txt
+backup="$(git_ run "$desk" discard kept.txt)"
+expect "staged and unstaged changes both go" "" "$(git status --porcelain kept.txt)"
+expect "the staged version is kept too, when it was neither HEAD's nor the file's" "kept staged" \
+  "$(tr '\n' ' ' < "$backup/staged" | sed 's/ $//')"
+printf 'fresh\n' > new.txt
+backup="$(git_ run "$desk" discard new.txt)"
+expect "a new file is deleted" no "$(exists new.txt)"
+expect "its content kept" fresh "$(cat "$backup/before")"
+printf 'added\n' > added.txt && git add added.txt
+backup="$(git_ run "$desk" discard added.txt)"
+expect "an added file is deleted and leaves the index" "no " "$(exists added.txt) $(git ls-files added.txt)"
+expect "its content kept" added "$(cat "$backup/before")"
+printf 'two\n' >> 'with space.txt'
+quiet git_ run "$desk" discard 'with space.txt'
+expect "a path with spaces is taken whole" "" "$(git status --porcelain)"
+
+two_hunks
+hunk_of numbers.txt 2
+backup="$(git_ run "$desk" discard-hunk numbers.txt "$sandbox/hunk")"
+expect "discard-hunk takes the hunk shown away, and the other stays" "two 18" "$(sed -n 2p numbers.txt) $(sed -n 18p numbers.txt)"
+expect "keeping the hunk and the file as it was" "1 eighteen" \
+  "$(grep -c '^+eighteen$' "$backup/discarded.patch") $(sed -n 18p "$backup/before")"
+hunk_of numbers.txt 1
+awk '{ if (NR == 3) print "three"; else print }' numbers.txt > numbers.new && mv numbers.new numbers.txt
+cp numbers.txt "$sandbox/numbers.before"
+expect "a hunk that changed since it was shown is refused, saying so" 1 \
+  "$(git_ run "$desk" discard-hunk numbers.txt "$sandbox/hunk" 2>&1 | grep -c 'changed since it was shown')"
+expect "and the file is untouched" same "$(cmp -s numbers.txt "$sandbox/numbers.before" && echo same || echo changed)"
+git checkout -q -- numbers.txt
+two_hunks
+git add numbers.txt
+hunk_of numbers.txt 2
+quiet git_ run "$desk" discard-hunk numbers.txt "$sandbox/hunk"
+expect "a hunk staged whole goes from the index too, the other stays staged" "two 18 18 0" \
+  "$(git show :numbers.txt | sed -n 2p) $(git show :numbers.txt | sed -n 18p) $(sed -n 18p numbers.txt) $(git diff --name-only | wc -l | tr -d ' ')"
+two_hunks
+git add numbers.txt
+printf 'twenty-one\n' >> numbers.txt
+hunk_of numbers.txt 1
+expect "a file staged in part is refused, saying why" 1 \
+  "$(git_ run "$desk" discard-hunk numbers.txt "$sandbox/hunk" 2>&1 | grep -c 'stage or unstage all of it')"
+expect "and stays as it was" "two two" "$(git show :numbers.txt | sed -n 2p) $(sed -n 2p numbers.txt)"
+git reset -q --hard
+two_hunks
+chmod +x numbers.txt
+hunk_of numbers.txt 2
+backup="$(git_ run "$desk" discard-hunk numbers.txt "$sandbox/hunk")"
+expect "a file's mode is no hunk: it stays" "yes eighteen" "$([ -x numbers.txt ] && echo yes) $(sed -n 18p "$backup/before")"
+git reset -q --hard
+
+mkdir -p "$sandbox/outside"
+printf 'out\n' > "$sandbox/outside/x.txt"
+ln -s "$sandbox/outside" outward
+expect "a path out of the checkout is refused, through .., absolute or a linked folder, saying so" 3 \
+  "$({ git_ run "$desk" discard ../outside/x.txt; git_ run "$desk" discard /etc/hosts; git_ run "$desk" discard outward/x.txt; } 2>&1 | grep -c 'out of')"
+expect "and what is there stays" yes "$(exists "$sandbox/outside/x.txt")"
+rm outward
+printf 'mine\n' >> library/lib.txt
+quiet git_ run "$desk/library" discard lib.txt
+expect "a file in a submodule goes in the submodule's checkout" "" "$(git -C library status --porcelain)"
+(cd library && commit "moved on" lib.txt)
+expect "a submodule itself is refused, saying so" 1 "$(git_ run "$desk" discard library 2>&1 | grep -c 'submodule')"
+expect "and keeps its commit" "moved on" "$(git -C library log -1 --format=%s)"
+
+# What a discard cannot keep, it does not throw away; nor what it cannot read. No backup is left of a discard that did
+# not happen.
+folders() { find "$discarded" -mindepth 1 -maxdepth 1 | wc -l | tr -d ' '; }
+mkdir "$sandbox/locked" && chmod 500 "$sandbox/locked"
+printf 'unkept\n' >> kept.txt
+two_hunks
+hunk_of numbers.txt 2
+expect "a discard whose backup cannot be made is refused, saying so" 1 \
+  "$(XDG_STATE_HOME="$sandbox/locked" git_ run "$desk" discard kept.txt 2>&1 | grep -c 'nothing was discarded')"
+expect "and so is a discard-hunk" 1 \
+  "$(XDG_STATE_HOME="$sandbox/locked" git_ run "$desk" discard-hunk numbers.txt "$sandbox/hunk" 2>&1 | grep -c 'nothing was discarded')"
+expect "and both files stay as they were" "unkept eighteen" "$(tail -n 1 kept.txt) $(sed -n 18p numbers.txt)"
+git reset -q --hard
+mkdir -p "$sandbox/no-cp"
+printf '#!/usr/bin/env bash\nexit 1\n' > "$sandbox/no-cp/cp"
+chmod +x "$sandbox/no-cp/cp"
+printf 'new\n' > uncopied.txt
+count="$(folders)"
+expect "a discard that cannot copy the file is refused" 1 "$(PATH="$sandbox/no-cp:$PATH" status_of git_ run "$desk" discard uncopied.txt)"
+expect "keeping the file, and leaving no half backup" "yes $count" "$(exists uncopied.txt) $(folders)"
+rm uncopied.txt
+printf 'secret\n' >> kept.txt && chmod 000 kept.txt
+expect "a file git cannot read is refused" 1 "$(status_of git_ run "$desk" discard kept.txt)"
+expect "leaving no backup of a discard that never happened" "$count" "$(folders)"
+chmod 644 kept.txt
+git checkout -q -- kept.txt
+printf 'unreadable\n' > unreadable.txt && chmod 000 unreadable.txt
+expect "nor a new one, which stays" "1 yes $count" \
+  "$(status_of git_ run "$desk" discard unreadable.txt) $(exists unreadable.txt) $(folders)"
+chmod 644 unreadable.txt && rm unreadable.txt
+# git diff --no-index exits 1, as when the sides differ, when it cannot read the file.
+cat > "$sandbox/bin/git" <<EOF
+#!/usr/bin/env bash
+case " \$* " in
+  *" --no-index "*) echo "error: Could not access 'vanished.txt'" >&2; exit 1 ;;
+esac
+exec "$real_git" "\$@"
+EOF
+printf 'vanished\n' > vanished.txt
+expect "a new file whose diff cannot be read is refused, and stays" "1 yes $count" \
+  "$(PATH="$sandbox/bin:$PATH" status_of git_ run "$desk" discard vanished.txt) $(exists vanished.txt) $(folders)"
+rm vanished.txt
+expect "a read needs no home" 0 "$(status_of env -u HOME -u XDG_STATE_HOME bash "$script" refs "$desk")"
+printf 'fresh\n' >> kept.txt
+XDG_STATE_HOME="$sandbox/fresh-state" quiet git_ run "$desk" discard kept.txt
+expect "the folders a discard makes on its way are the user's alone" 2 \
+  "$(find "$sandbox/fresh-state/forgerdr" "$sandbox/fresh-state/forgerdr/changes" -maxdepth 0 -perm 700 | wc -l | tr -d ' ')"
+mkdir -p "$sandbox/open-state/forgerdr" && chmod 755 "$sandbox/open-state/forgerdr"
+printf 'open\n' >> kept.txt
+XDG_STATE_HOME="$sandbox/open-state" quiet git_ run "$desk" discard kept.txt
+expect "and one already there keeps its mode" "$sandbox/open-state/forgerdr" \
+  "$(find "$sandbox/open-state/forgerdr" -maxdepth 0 -perm 755)"
+
+# New files, files deleted here, links, long lines and odd names.
+printf 'ita\n' > ita.txt && git add -N ita.txt
+hunk_of ita.txt 1
+quiet git_ run "$desk" discard-hunk ita.txt "$sandbox/hunk"
+expect "discard-hunk of a file only meant to be added deletes it and leaves the index" "no " \
+  "$(exists ita.txt) $(git status --porcelain ita.txt)"
+printf 'loose\n' > loose.txt
+hunk_of loose.txt 1
+backup="$(git_ run "$desk" discard-hunk loose.txt "$sandbox/hunk")"
+expect "the one hunk of an untracked file takes all of it, kept" "no loose" "$(exists loose.txt) $(cat "$backup/before")"
+rm kept.txt
+hunk_of kept.txt 1
+quiet git_ run "$desk" discard-hunk kept.txt "$sandbox/hunk"
+expect "the hunk of a file deleted here brings it back" kept "$(cat kept.txt)"
+{ printf 'x\n'; head -c 5000 /dev/zero | tr '\0' y; printf '\n'; } > long.txt
+git add long.txt && git commit -qm long
+{ printf 'x\n'; head -c 5000 /dev/zero | tr '\0' y; printf 'z\n'; } > long.txt
+hunk_of long.txt 1
+expect "a line too long to show whole is in the hunk as the panel cut it" 2 "$(grep -c 'line cut' "$sandbox/hunk")"
+quiet git_ run "$desk" discard-hunk long.txt "$sandbox/hunk"
+expect "and comes off whole" "" "$(git status --porcelain long.txt)"
+ln -s "$sandbox/outside/x.txt" escape
+backup="$(git_ run "$desk" discard escape)"
+expect "a new link that leads out is deleted, not what it leads to, and kept as a link" "no yes yes" \
+  "$(exists escape) $(exists "$sandbox/outside/x.txt") $([ -L "$backup/before" ] && echo yes)"
+ln -s numbers.txt link && git add link && git commit -qm link
+ln -sfn "$sandbox/outside/x.txt" link
+quiet git_ run "$desk" discard link
+expect "a link turned to lead out is put back, what it led to untouched" "numbers.txt out" \
+  "$(readlink link) $(cat "$sandbox/outside/x.txt")"
+rm kept.txt && ln -s numbers.txt kept.txt
+hunk_of kept.txt 1
+expect "discard-hunk refuses a file that changed its type, saying so" 1 \
+  "$(git_ run "$desk" discard-hunk kept.txt "$sandbox/hunk" 2>&1 | grep -c 'changed its type')"
+quiet git_ run "$desk" discard kept.txt
+expect "which discard puts back whole" "kept no" "$(cat kept.txt) $([ -L kept.txt ] && echo yes || echo no)"
+# Lines that read as the same number are not the same line.
+printf '1\n' > number.txt && git add number.txt && git commit -qm number
+printf '1.0\n' > number.txt
+hunk_of number.txt 1
+printf '1e0\n' > number.txt
+expect "a hunk whose lines changed to the same number is refused" 1 \
+  "$(git_ run "$desk" discard-hunk number.txt "$sandbox/hunk" 2>&1 | grep -c 'changed since it was shown')"
+git checkout -q -- number.txt
+expect "a path with a line break is refused, saying so" 1 \
+  "$(git_ run "$desk" discard "$(printf 'evil\nname')" 2>&1 | grep -c 'line break')"
+two_hunks
+hunk_of numbers.txt 2
+cp "$sandbox/hunk" "$sandbox/the=hunk"
+(cd "$sandbox" && quiet bash "$script" run "$desk" discard-hunk numbers.txt the=hunk) || true
+expect "a hunk file named with = is read as a file, from a relative path" 18 "$(sed -n 18p numbers.txt)"
+git reset -q --hard
+two_hunks
+hunk_of numbers.txt 2
+backup="$(git_ run "$desk" discard-hunk numbers.txt "$sandbox/hunk")"
+git apply "$backup/discarded.patch"
+expect "git apply of a hunk's backup brings it back" eighteen "$(sed -n 18p numbers.txt)"
+git reset -q --hard
+head -c 256 /dev/urandom > blob.bin && git add blob.bin && git commit -qm blob
+head -c 256 /dev/urandom > blob.bin && cp blob.bin "$sandbox/blob.changed"
+backup="$(git_ run "$desk" discard blob.bin)"
+git apply "$backup/discarded.patch"
+expect "and of a binary file's" same "$(cmp -s blob.bin "$sandbox/blob.changed" && echo same)"
+git reset -q --hard
+mkdir stray && printf 'a\n' > stray/a.txt
+expect "a folder is refused, saying so" 1 "$(git_ run "$desk" discard stray 2>&1 | grep -c 'is a folder')"
+rm -rf stray
+git switch -q -c clash && printf 'theirs\n' > kept.txt && git commit -qam clash && git switch -q main
+printf 'mine\n' > kept.txt && git commit -qam mine
+quiet git merge clash || true
+expect "a file in conflict is refused, saying so" 1 "$(git_ run "$desk" discard kept.txt 2>&1 | grep -c 'in conflict')"
+git merge --abort
+
 [ "$failures" -eq 0 ] || { printf '%s failure(s)\n' "$failures"; exit 1; }
 printf 'all passed\n'
