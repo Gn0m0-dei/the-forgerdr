@@ -2,10 +2,10 @@
 // its build tasks, and a session that reports no flow. They take what floor.js works out and draw it; the actions are
 // the role's (roles/floor.js).
 import { h_flex, v_flex } from "gpui-base";
-import { cellLabel, FLOW_MODE, STRIP_STATE, TASK_CELL } from "../floor.js";
+import { cellWords, FLOW_MODE, STRIP_STATE, TASK_CELL } from "../floor.js";
 import { tag } from "./chips.js";
 import { gnome, ICON, icon } from "./sprites.js";
-import { text } from "./text.js";
+import { fill, text } from "./text.js";
 import { BRAND, TONE, tokens, toneColour } from "./tokens.js";
 
 /** @typedef {import("gpui-kit").Color} Color */
@@ -68,6 +68,9 @@ const MARK_COLOUR = Object.freeze({
   red: () => tokens().failed,
   reviewed: () => BRAND.forgeGold,
 });
+
+// The narrowest a card's title is cut to before the pieces after it go on to the next line.
+const TITLE_MIN_WIDTH = 120;
 
 // What a cell's label opens with: ✓ for a step done, ✕ for one that will not run.
 /** @type {Readonly<Partial<Record<StripState, string>>>} */
@@ -147,30 +150,27 @@ export const forgeSection = (header, body, open) => {
 /**
  * One cell of an item's strip: done ✓ in gold, running in the working colour, at its gate in the needs one, broken in
  * the failed one, still to come in grey, and ✕ for a step that will not run (skipped, or never launched once the flow
- * is over); ×N when it ran more than once.
+ * is over); ×N when it ran more than once. Name and count sit together in the middle; a narrow cell cuts the name
+ * with an ellipsis and keeps its count whole.
  * @param {StripCell} cell
  */
 export const stageCell = ({ cell, state, runs }) => {
   const k = tokens();
   const colour = CELL_COLOUR[state]();
+  const ink = state === STRIP_STATE.pending ? k.muted : colour;
   const mark = MARK[state] ?? "";
-  const count = runs > 1 ? ` ×${runs}` : "";
+  const { label, count } = cellWords(cell, runs);
   return h_flex()
     .flex_1()
     .min_w(0)
     .justify_center()
+    .gap(4)
     .py(6)
     .border(2)
     .border_color(colour)
     .when(AT_WORK.includes(state), (el) => el.border_b(4))
-    .child(
-      text(
-        `${mark}${cellLabel(cell)}${count}`,
-        "display",
-        9,
-        state === STRIP_STATE.pending ? k.muted : colour,
-      ),
-    );
+    .child(fill(`${mark}${label}`, "display", 9, ink).flex_initial())
+    .when(Boolean(count), (el) => el.child(text(count, "display", 9, ink)));
 };
 
 // A step's square as its state colours it, like its cell in the strip: done in gold, at work, at its gate or broken
@@ -217,10 +217,14 @@ const square = (label, fill, hollow) => {
 const buildTasks = ({ at, of, marks, red, name }) => {
   const k = tokens();
   return [
-    h_flex().flex_none().w(1).h(16).bg(k.line),
-    text(`BUILD · TASK ${at} OF ${of}`, "display", 9, k.fg),
     h_flex()
       .flex_none()
+      .items_center()
+      .gap(12)
+      .child(h_flex().flex_none().w(1).h(16).bg(k.line))
+      .child(text(`BUILD · TASK ${at} OF ${of}`, "display", 9, k.fg)),
+    h_flex()
+      .flex_wrap()
       .gap(4)
       .children(
         marks.map((mark, index) =>
@@ -232,7 +236,7 @@ const buildTasks = ({ at, of, marks, red, name }) => {
         ),
       ),
     ...(red && name !== undefined
-      ? [text(`red · ${name}`, "mono", 12, k.failed)]
+      ? [fill(`red · ${name}`, "mono", 12, k.failed).flex_initial()]
       : []),
   ];
 };
@@ -246,6 +250,7 @@ const buildTasks = ({ at, of, marks, red, name }) => {
 export const progressRow = ({ done, of, steps }, tasks) => {
   const k = tokens();
   return h_flex()
+    .flex_wrap()
     .items_center()
     .gap(12)
     .px(14)
@@ -256,7 +261,7 @@ export const progressRow = ({ done, of, steps }, tasks) => {
     .child(text(`${done} OF ${of} DONE`, "display", 9, k.fg))
     .child(
       h_flex()
-        .flex_none()
+        .flex_wrap()
         .gap(4)
         .children(
           steps.map((state, index) =>
@@ -287,6 +292,47 @@ export const flowTags = (type, mode) =>
         mode === FLOW_MODE.auto ? tokens().accent : undefined,
       ),
     );
+
+/**
+ * The head of an item's card: its key, its title cut short with an ellipsis, then the pieces that stay whole; the
+ * pieces go on to the next line once the title is cut to its narrowest.
+ * @param {string} key none when its flow names no item
+ * @param {string} title
+ * @param {NativeElement[]} pieces
+ */
+export const cardHead = (key, title, pieces) => {
+  const k = tokens();
+  return h_flex()
+    .flex_wrap()
+    .items_center()
+    .gap(10)
+    .when(key !== "", (el) => el.child(text(key, "display", 13, k.fg)))
+    .child(fill(title, "ui", 15, k.fg).min_w(TITLE_MIN_WIDTH))
+    .children(pieces);
+};
+
+/**
+ * Where a card's session works: its branch and its dev server's port, cut short with an ellipsis on a line too narrow
+ * for it.
+ * @param {string} where
+ */
+export const cardWhere = (where) =>
+  fill(where, "mono", 12, tokens().muted).flex_initial();
+
+/** The pill a card is discussed in its session's pane from; the role makes it a control. */
+export const discussPill = () => {
+  const k = tokens();
+  return h_flex()
+    .flex_none()
+    .items_center()
+    .gap(6)
+    .px(8)
+    .py(3)
+    .border(1)
+    .border_color(k.line)
+    .child(icon(ICON.notify, k.muted))
+    .child(text("discuss", "ui", 12, k.muted));
+};
 
 /**
  * The frame of an item's card, its lines one under the other.

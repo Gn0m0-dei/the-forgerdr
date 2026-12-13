@@ -32,7 +32,10 @@ import { statusChip } from "../kit/chips.js";
 import { control } from "../kit/control.js";
 import {
   cardFrame,
+  cardHead,
+  cardWhere,
   countsLine,
+  discussPill,
   flowTags,
   forgeHeader,
   forgeSection,
@@ -137,7 +140,6 @@ export const floor = (cx) => {
 
   /** @param {FloorCard} card */
   const cardOf = (card) => {
-    const k = tokens();
     const where = [
       card.branch,
       card.port === undefined ? null : `:${card.port}`,
@@ -145,42 +147,23 @@ export const floor = (cx) => {
       .filter((part) => part !== null)
       .join(" · ");
     const ended = card.status.kind === CARD_STATUS.ended;
-    const head = h_flex()
-      .items_center()
-      .gap(10)
-      .when(card.key !== "", (el) =>
-        el.child(text(card.key, "display", 13, k.fg)),
-      )
-      .child(
-        div()
-          .flex_1()
-          .min_w(0)
-          .child(
-            text(card.title === "" ? "untitled" : card.title, "ui", 15, k.fg),
-          ),
-      )
-      .child(flowTags(card.type, card.mode))
-      .child(statusOfCard(card))
-      .when(where !== "", (el) => el.child(text(where, "mono", 12, k.muted)))
-      // A session that has ended has no pane to discuss in.
-      .when(!ended, (el) =>
-        el.child(
-          control(
-            h_flex()
-              .flex_none()
-              .items_center()
-              .gap(6)
-              .px(8)
-              .py(3)
-              .border(1)
-              .border_color(k.line)
-              .child(icon(ICON.notify, k.muted))
-              .child(text("discuss", "ui", 12, k.muted)),
-            `floor-discuss-${card.terminal}`,
-            () => discuss(card.terminal),
-          ),
-        ),
-      );
+    const head = cardHead(
+      card.key,
+      card.title === "" ? "untitled" : card.title,
+      [
+        flowTags(card.type, card.mode),
+        statusOfCard(card),
+        ...(where === "" ? [] : [cardWhere(where)]),
+        // A session that has ended has no pane to discuss in.
+        ...(ended
+          ? []
+          : [
+              control(discussPill(), `floor-discuss-${card.terminal}`, () =>
+                discuss(card.terminal),
+              ),
+            ]),
+      ],
+    );
     return cardFrame([
       head,
       h_flex().gap(6).children(card.strip.map(stageCell)),

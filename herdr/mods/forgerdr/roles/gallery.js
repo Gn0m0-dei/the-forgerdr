@@ -7,8 +7,11 @@ import {
   FLOW_CELL,
   FLOW_MODE,
   FLOW_TYPE,
+  progressOf,
   STRIP_STATE,
   TASK_CELL,
+  TASK_MARK,
+  tasksOf,
 } from "../floor.js";
 import { CHIP, graphRows, laneStart } from "../git-panel.js";
 import { IDE_LABEL } from "../ide.js";
@@ -27,6 +30,9 @@ import {
 import { agentChip, profileSwitch, statusChip } from "../kit/chips.js";
 import {
   cardFrame,
+  cardHead,
+  cardWhere,
+  discussPill,
   flowTags,
   forgeHeader,
   forgeSection,
@@ -114,6 +120,7 @@ import { SPECIAL_LOOK } from "../specials.js";
 /** @typedef {import("../kit/sprites.js").Mood} Mood */
 /** @typedef {import("../kit/tokens.js").Tone} Tone */
 /** @typedef {import("../floor.js").StripCell} StripCell */
+/** @typedef {import("../floor.js").FlowTasks} FlowTasks */
 
 // In the design's order, not the sets' sorted keys.
 /** @type {Tone[]} */
@@ -452,6 +459,58 @@ const FLOOR_STRIP = [
   { cell: FLOW_CELL.ship, runs: 0, state: STRIP_STATE.skipped },
 ];
 
+// A card as narrow as the floor in a narrow window. Its title, too long for the room, is cut short and keeps at least
+// its narrowest width, so the status chip, the branch and the discuss pill go on to the next lines; the branch, longer
+// than a line, is cut short too. Every cell ran more than once, so each name is cut beside its whole count, and the
+// steps of those runs and the build's 30 tasks wrap.
+const NARROW_CARD_WIDTH = 360;
+
+/** @type {StripCell[]} */
+const NARROW_STRIP = [
+  { cell: FLOW_CELL.workitem, runs: 2, state: STRIP_STATE.done },
+  { cell: FLOW_CELL.research, runs: 2, state: STRIP_STATE.done },
+  { cell: FLOW_CELL.rootCause, runs: 3, state: STRIP_STATE.done },
+  { cell: FLOW_CELL.spec, runs: 2, state: STRIP_STATE.done },
+  { cell: FLOW_CELL.plan, runs: 2, state: STRIP_STATE.waiting },
+  { cell: FLOW_CELL.build, runs: 12, state: STRIP_STATE.running },
+  { cell: FLOW_CELL.review, runs: 3, state: STRIP_STATE.failed },
+  { cell: FLOW_CELL.security, runs: 4, state: STRIP_STATE.done },
+  { cell: FLOW_CELL.ship, runs: 2, state: STRIP_STATE.done },
+];
+
+/** @type {FlowTasks} */
+const NARROW_TASKS = {
+  marks: [
+    ...Array.from({ length: 9 }, () => TASK_MARK.reviewed),
+    ...Array.from({ length: 2 }, () => TASK_MARK.green),
+    TASK_MARK.red,
+  ],
+  name: "restore_reattaches_every_pane_after_daemon_restart",
+  of: 30,
+};
+
+const narrowCard = () =>
+  v_flex()
+    .w(NARROW_CARD_WIDTH)
+    .child(
+      cardFrame([
+        cardHead(
+          "#27",
+          "nested manifest entries drop their order after a cold reload",
+          [
+            flowTags(FLOW_TYPE.bug, FLOW_MODE.auto),
+            statusChip(TONE.working, "FORGING · BUILD"),
+            cardWhere(
+              "fix/#27-nested-manifest-entries-drop-order-on-cold-reload · :4102",
+            ),
+            discussPill(),
+          ],
+        ),
+        h_flex().gap(6).children(NARROW_STRIP.map(stageCell)),
+        progressRow(progressOf(NARROW_STRIP), tasksOf(NARROW_TASKS, true)),
+      ]),
+    );
+
 const floorPieces = () =>
   section("FORGE FLOOR", [
     forgeSection(
@@ -510,6 +569,7 @@ const floorPieces = () =>
         },
       ),
     ]),
+    narrowCard(),
     untrackedRow({ space: "dotfiles", status: "idle", title: "shell" }),
   ]);
 
