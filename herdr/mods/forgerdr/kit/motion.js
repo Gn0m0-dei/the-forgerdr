@@ -1,10 +1,12 @@
 // Design 11's motion: signs that step through their frames, stepped and never eased. Each sign is text in the Forgerdr
 // Glyphs font, one stacked text per colour layer, stepped natively with .frames(): every view shares the app's one
 // clock, so the layers stay together, and nothing runs while the window is not drawn. With motion off, a sign holds
-// its resting frame. The frames are drawn in herdr/tools/design/motion-frames.txt.
+// its resting frame. The frames are drawn in herdr/tools/design/motion-frames.txt. And the dots that step after words
+// at work.
 import { div } from "gpui-kit";
 import { CONTEXT, fillLevel } from "../usage.js";
 import { GLYPH_FONT, GLYPH_FRAMES } from "./motion-glyphs.js";
+import { text } from "./text.js";
 import { BRAND, motionOn, tokens } from "./tokens.js";
 
 /** @typedef {import("gpui-kit").Color} Color */
@@ -123,3 +125,17 @@ export const crucible = (percent, levels, side) => {
     ? layer.frames([glyph, frames[CRUCIBLE_EMPTY]], MOTION.needs.ms)
     : layer.child(glyph);
 };
+
+const DOTS = Object.freeze({ frames: ["", ".", "..", "..."], ms: 450 });
+
+/**
+ * Dots that step after words at work, a golem's that thinks or the Git panel's orders; all of them, still, with the
+ * motion off.
+ * @param {number} size
+ * @param {Color} colour
+ * @param {number} width the room they step in: an empty text has no width of its own
+ */
+export const workingDots = (size, colour, width) =>
+  motionOn()
+    ? text("", "ui", size, colour).w(width).frames(DOTS.frames, DOTS.ms)
+    : text(DOTS.frames.at(-1) ?? "", "ui", size, colour).w(width);

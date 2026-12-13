@@ -10,6 +10,9 @@ import {
   aheadBehind,
   askOf,
   askText,
+  busyOf,
+  busyRows,
+  busyWords,
   CHIP,
   COLUMN,
   checkoutItem,
@@ -18,6 +21,7 @@ import {
   cleanable,
   columnRows,
   commitAge,
+  commitSubjects,
   conflictsPrompt,
   detailRows,
   failureText,
@@ -35,12 +39,15 @@ import {
   repoOptions,
   restamped,
   SPLIT,
+  SUBJECT,
   sessionsAt,
   sideFlag,
   splitOrders,
   splitWidth,
   storedSplit,
+  subjectOf,
   TARGET,
+  withRead,
 } from "../herdr/mods/forgerdr/git-panel.js";
 import { DIFF_LIMIT, parseDiff } from "../herdr/mods/forgerdr/round.js";
 
@@ -247,6 +254,7 @@ test("a branch open nowhere can be checked out, rebased onto, merged, renamed an
       top: "/r/api",
     },
     kind: ACTION.command,
+    on: { kind: SUBJECT.branch, name: "done" },
   });
   strictEqual(
     item(items, "Set upstream of done…")?.action.kind === ACTION.name &&
@@ -255,6 +263,7 @@ test("a branch open nowhere can be checked out, rebased onto, merged, renamed an
   );
   deepStrictEqual(item(items, "Rename done…")?.action, {
     kind: ACTION.name,
+    on: { kind: SUBJECT.branch, name: "done" },
     op: GIT_OP.rename,
     subject: "done",
     top: "/r/api",
@@ -262,6 +271,7 @@ test("a branch open nowhere can be checked out, rebased onto, merged, renamed an
   });
   deepStrictEqual(item(items, "New branch from done…")?.action, {
     kind: ACTION.name,
+    on: { kind: SUBJECT.branch, name: "done" },
     op: GIT_OP.branch,
     subject: "a",
     top: "/r/api",
@@ -328,6 +338,7 @@ test("the acting branch is pulled in its checkout and pushed with a lease on wha
   ]);
   deepStrictEqual(item(items, "Set upstream of main…")?.action, {
     kind: ACTION.name,
+    on: { kind: SUBJECT.branch, name: "main" },
     op: GIT_OP.upstream,
     subject: "main",
     top: "/r/api",
@@ -342,6 +353,7 @@ test("the acting branch is pulled in its checkout and pushed with a lease on wha
       top: "/r/api",
     },
     kind: ACTION.command,
+    on: { kind: SUBJECT.branch, name: "main" },
   });
   const lease = item(items, "Force push main with lease");
   deepStrictEqual(lease?.action, {
@@ -353,6 +365,7 @@ test("the acting branch is pulled in its checkout and pushed with a lease on wha
       top: "/r/api",
     },
     kind: ACTION.command,
+    on: { kind: SUBJECT.branch, name: "main" },
   });
 });
 
@@ -417,6 +430,7 @@ test("a branch open in another worktree is checked out or deleted here by removi
         top: "/r/api",
       },
       kind: ACTION.command,
+      on: { kind: SUBJECT.branch, name: "topic" },
     },
   );
   deepStrictEqual(item(items, "Show its space")?.action, {
@@ -436,6 +450,7 @@ test("a branch open in another worktree is checked out or deleted here by removi
       top: "/r/api",
     },
     kind: ACTION.command,
+    on: { kind: SUBJECT.branch, name: "topic" },
   });
   const unpushed = {
     ...withTopic,
@@ -572,6 +587,7 @@ test("a branch open nowhere that follows origin is pulled without checking it ou
         top: "/r/api",
       },
       kind: ACTION.command,
+      on: { kind: SUBJECT.branch, name: "release" },
     },
   );
   strictEqual(
@@ -691,6 +707,7 @@ test("a double click on the graph checks out the branch whose chip it lands on, 
       top: "/r/api",
     },
     kind: ACTION.command,
+    on: { kind: SUBJECT.commit, name: "a" },
   });
   // The commit the checkout acted in is on, outside any chip: already there, nothing (no HEAD left loose).
   strictEqual(
@@ -764,6 +781,7 @@ test("origin's branch is checked out as a local one that follows it, or a worktr
       top: "/r/api",
     },
     kind: ACTION.command,
+    on: { kind: SUBJECT.branch, name: "origin/feature" },
   });
 });
 
@@ -793,6 +811,7 @@ test("a commit is picked, reverted, reset to or named; only the hard reset asks"
   });
   deepStrictEqual(item(items, "New tag here…")?.action, {
     kind: ACTION.name,
+    on: { kind: SUBJECT.commit, name: "a" },
     op: GIT_OP.tag,
     subject: "a",
     top: "/r/api",
@@ -807,6 +826,7 @@ test("a commit is picked, reverted, reset to or named; only the hard reset asks"
       top: "/r/api",
     },
     kind: ACTION.command,
+    on: { kind: SUBJECT.commit, name: "a" },
   });
 });
 
@@ -992,6 +1012,7 @@ test("the merged branches are deleted together, asking first", () => {
           top: "/r/api",
         },
         kind: ACTION.command,
+        on: null,
       },
       label: "Delete 1 merged branch",
     },
@@ -1388,6 +1409,27 @@ test("an order queued behind one that ran long is stamped again when that one en
   );
 });
 
+test("a read of the refs is kept unless one started later is kept already, or it reads what is kept", () => {
+  /** @param {string} base */
+  const on = (base) => ({ ...refs, base });
+  const kept = { "/r": { at: 900, from: 800, refs: on("main") } };
+  // The panel's read after a checkout, then the session bar's, which started before the checkout ended and ends last.
+  const after = withRead(kept, "/r", on("feature/x"), 1000, 1200);
+  deepStrictEqual(after, {
+    "/r": { at: 1200, from: 1000, refs: on("feature/x") },
+  });
+  strictEqual(withRead(after ?? {}, "/r", on("main"), 950, 1300), null);
+  strictEqual(withRead(after ?? {}, "/r", on("feature/x"), 1400, 1500), null);
+  // A read kept by an older build has no start: any read is newer.
+  deepStrictEqual(
+    withRead({ "/r": { at: 900, refs: on("main") } }, "/r", on("dev"), 1, 2),
+    { "/r": { at: 2, from: 1, refs: on("dev") } },
+  );
+  deepStrictEqual(withRead({}, "/s", on("main"), 5, 6), {
+    "/s": { at: 6, from: 5, refs: on("main") },
+  });
+});
+
 test("the column keeps the width it was left at, leaving each side its least; its first is 300", () => {
   strictEqual(storedSplit(""), SPLIT.column);
   strictEqual(storedSplit("rubbish"), SPLIT.column);
@@ -1529,4 +1571,358 @@ test("a commit's file of more than a thousand lines starts folded and says why; 
     detailKinds(detailRows(files, refolded)),
     "file file hunk line line line",
   );
+});
+
+/**
+ * An order of the panel, as the menu, the dialog or the panel leaves it.
+ * @param {string} id
+ * @param {import("../herdr/mods/forgerdr/git-panel.js").GitSubject | null} on
+ * @param {string} [repo]
+ */
+const busyOrder = (id, on, repo = "/r/api") => ({
+  args: [],
+  at: 0,
+  id,
+  label: `Order ${id}`,
+  on,
+  op: GIT_OP.push,
+  repo,
+  top: repo,
+});
+const onMain = { kind: SUBJECT.branch, name: "main" };
+// What the panel holds of the repository shown: its refs, a stash among them, and the commits its graph has read.
+const loaded = {
+  commits: [commit("c", ["b"])],
+  refs: {
+    ...refs,
+    stashes: [{ message: "WIP on main", ref: "stash@{0}", sha: "s1" }],
+  },
+  repo: "/r/api",
+};
+
+test("the row an order acts on is busy while it runs, and waiting while it waits", () => {
+  const busy = busyRows(
+    busyOrder("push", onMain),
+    [busyOrder("drop", { kind: SUBJECT.stash, name: "s1" })],
+    loaded,
+  );
+  deepStrictEqual(busyOf(busy, [onMain]), {
+    label: "Order push",
+    waiting: false,
+  });
+  deepStrictEqual(busyOf(busy, [{ kind: SUBJECT.stash, name: "s1" }]), {
+    label: "Order drop",
+    waiting: true,
+  });
+  strictEqual(busyOf(busy, [{ kind: SUBJECT.branch, name: "done" }]), null);
+  deepStrictEqual(busy.head, []);
+});
+
+test("two orders on one row: the running one shows, else the oldest waiting", () => {
+  deepStrictEqual(
+    busyOf(
+      busyRows(
+        busyOrder("running", onMain),
+        [busyOrder("behind", onMain)],
+        loaded,
+      ),
+      [onMain],
+    ),
+    { label: "Order running", waiting: false },
+  );
+  deepStrictEqual(
+    busyOf(
+      busyRows(
+        null,
+        [busyOrder("first", onMain), busyOrder("second", onMain)],
+        loaded,
+      ),
+      [onMain],
+    ),
+    { label: "Order first", waiting: true },
+  );
+});
+
+test("an order that acts on no row goes to the panel's head, the running one first", () => {
+  const busy = busyRows(
+    busyOrder("abort", null),
+    [busyOrder("push", onMain), busyOrder("clean", null)],
+    loaded,
+  );
+  deepStrictEqual(busy.head, [
+    { label: "Order abort", waiting: false },
+    { label: "Order clean", waiting: true },
+  ]);
+  deepStrictEqual(busyOf(busy, [onMain]), {
+    label: "Order push",
+    waiting: true,
+  });
+});
+
+test("orders of another repository mark nothing in the one shown", () => {
+  const busy = busyRows(
+    busyOrder("push", onMain, "/r/web"),
+    [busyOrder("abort", null, "/r/web")],
+    loaded,
+  );
+  strictEqual(busyOf(busy, [onMain]), null);
+  deepStrictEqual(busy.head, []);
+});
+
+test("a commit's row is busy for its commit and for its branches' chips, its own and origin's, not its tags", () => {
+  const chips = [
+    { kind: CHIP.local, name: "main", worktree: "/r/api" },
+    { kind: CHIP.remote, name: "origin/main" },
+    { kind: CHIP.tag, name: "v1" },
+  ];
+  deepStrictEqual(commitSubjects("c", chips), [
+    { kind: SUBJECT.commit, name: "c" },
+    onMain,
+    { kind: SUBJECT.branch, name: "origin/main" },
+  ]);
+  const origin = { kind: SUBJECT.branch, name: "origin/main" };
+  deepStrictEqual(
+    busyOf(
+      busyRows(null, [busyOrder("push", origin)], loaded),
+      commitSubjects("c", chips),
+    ),
+    { label: "Order push", waiting: true },
+  );
+  // Waiting on the commit, running on its branch: the running one shows.
+  deepStrictEqual(
+    busyOf(
+      busyRows(
+        busyOrder("push", onMain),
+        [busyOrder("revert", { kind: SUBJECT.commit, name: "c" })],
+        loaded,
+      ),
+      commitSubjects("c", chips),
+    ),
+    { label: "Order push", waiting: false },
+  );
+});
+
+test("a busy row tells its order: its label while it runs, waiting: its label while it waits", () => {
+  strictEqual(busyWords({ label: "Push main", waiting: false }), "Push main…");
+  strictEqual(
+    busyWords({ label: "Push main", waiting: true }),
+    "waiting: Push main",
+  );
+});
+
+test("a row stands for its branch, origin's, its commit or its stash; the local head and a file in conflict for none", () => {
+  deepStrictEqual(subjectOf({ kind: TARGET.branch, name: "main" }), onMain);
+  deepStrictEqual(subjectOf({ kind: TARGET.remote, name: "origin/main" }), {
+    kind: SUBJECT.branch,
+    name: "origin/main",
+  });
+  deepStrictEqual(
+    subjectOf({ kind: TARGET.commit, sha: "c", subject: "a commit" }),
+    { kind: SUBJECT.commit, name: "c" },
+  );
+  // By the commit read there: the stack moves while an order waits.
+  deepStrictEqual(
+    subjectOf({ kind: TARGET.stash, ref: "stash@{1}", sha: "s" }),
+    {
+      kind: SUBJECT.stash,
+      name: "s",
+    },
+  );
+  strictEqual(subjectOf({ kind: TARGET.local }), null);
+  strictEqual(subjectOf({ kind: TARGET.conflict, path: "src/a.ts" }), null);
+});
+
+test("an order whose row is gone before it runs goes to the head: a branch deleted or renamed, origin's pruned, a stash dropped, a commit the graph has not read", () => {
+  const busy = busyRows(
+    null,
+    [
+      busyOrder("gone", { kind: SUBJECT.branch, name: "renamed-away" }),
+      busyOrder("pruned", { kind: SUBJECT.branch, name: "origin/pruned" }),
+      busyOrder("dropped", { kind: SUBJECT.stash, name: "s9" }),
+      busyOrder("unread", { kind: SUBJECT.commit, name: "z" }),
+      busyOrder("here", onMain),
+      busyOrder("origin", { kind: SUBJECT.branch, name: "origin/main" }),
+      busyOrder("stash", { kind: SUBJECT.stash, name: "s1" }),
+      busyOrder("commit", { kind: SUBJECT.commit, name: "c" }),
+    ],
+    loaded,
+  );
+  deepStrictEqual(
+    busy.head.map(({ label }) => label),
+    ["Order gone", "Order pruned", "Order dropped", "Order unread"],
+  );
+  deepStrictEqual(
+    [
+      onMain,
+      { kind: SUBJECT.branch, name: "origin/main" },
+      { kind: SUBJECT.stash, name: "s1" },
+      { kind: SUBJECT.commit, name: "c" },
+    ].map((subject) => busyOf(busy, [subject])?.label),
+    ["Order here", "Order origin", "Order stash", "Order commit"],
+  );
+});
+
+/**
+ * The row an item's order marks; undefined for an item that leaves no order.
+ * @param {import("../herdr/mods/forgerdr/git-panel.js").GitMenuItem[]} items
+ * @param {string} label
+ */
+const marks = (items, label) => {
+  const action = item(items, label)?.action;
+  return action?.kind === ACTION.command || action?.kind === ACTION.name
+    ? action.on
+    : undefined;
+};
+const onDone = { kind: SUBJECT.branch, name: "done" };
+
+test("an order marks the row it changes: the branch, origin's, the commit or the stash it names; a new branch or tag its source", () => {
+  const done = menuItems({ kind: TARGET.branch, name: "done" }, context());
+  for (const label of [
+    "Check out done",
+    "Push done",
+    "Force push done",
+    "Set upstream of done…",
+    "New branch from done…",
+    "Rename done…",
+    "Delete done",
+  ])
+    deepStrictEqual(marks(done, label), onDone, label);
+  const atCommit = menuItems(
+    { kind: TARGET.commit, sha: "a", subject: "first" },
+    context(),
+  );
+  for (const label of [
+    "Check out this commit",
+    "New branch here…",
+    "New tag here…",
+  ])
+    deepStrictEqual(
+      marks(atCommit, label),
+      { kind: SUBJECT.commit, name: "a" },
+      label,
+    );
+  const stash = menuItems(
+    { kind: TARGET.stash, ref: "stash@{0}", sha: "s1" },
+    context(),
+  );
+  for (const label of ["Apply stash@{0}", "Drop stash@{0}"])
+    deepStrictEqual(
+      marks(stash, label),
+      { kind: SUBJECT.stash, name: "s1" },
+      label,
+    );
+  const remoteDone = {
+    ...refs,
+    remote: [...refs.remote, { name: "origin/done", sha: "a" }],
+  };
+  deepStrictEqual(
+    marks(
+      menuItems(
+        { kind: TARGET.remote, name: "origin/done" },
+        context({ refs: remoteDone }),
+      ),
+      "Delete origin/done",
+    ),
+    { kind: SUBJECT.branch, name: "origin/done" },
+  );
+  // A new local branch that follows origin's: its source.
+  deepStrictEqual(
+    marks(
+      menuItems(
+        { kind: TARGET.remote, name: "origin/feature" },
+        context({
+          refs: {
+            ...refs,
+            remote: [...refs.remote, { name: "origin/feature", sha: "f" }],
+          },
+        }),
+      ),
+      "Check out feature",
+    ),
+    { kind: SUBJECT.branch, name: "origin/feature" },
+  );
+  strictEqual(
+    marks(
+      menuItems({ kind: TARGET.local }, context()),
+      "Delete 1 merged branch",
+    ),
+    null,
+  );
+  const stopped = {
+    ...refs,
+    head: {
+      ...refs.head,
+      "/r/api": { branch: "main", conflicts: ["a.ts"], op: "merge", sha: "c" },
+    },
+  };
+  strictEqual(
+    marks(
+      menuItems(
+        { kind: TARGET.conflict, path: "a.ts" },
+        context({ refs: stopped }),
+      ),
+      "Keep mine",
+    ),
+    null,
+  );
+});
+
+test("a merge, a rebase, a cherry-pick, a revert or a reset marks the branch it changes, the acting one; detached, the commit HEAD is on", () => {
+  const done = menuItems({ kind: TARGET.branch, name: "done" }, context());
+  deepStrictEqual(marks(done, "Merge done into main"), onMain);
+  deepStrictEqual(marks(done, "Rebase main onto done"), onMain);
+  const atCommit = menuItems(
+    { kind: TARGET.commit, sha: "a", subject: "first" },
+    context(),
+  );
+  for (const label of [
+    "Cherry-pick into main",
+    "Revert in main",
+    "Reset main here: hard",
+  ])
+    deepStrictEqual(marks(atCommit, label), onMain, label);
+  // The worktree on a detached HEAD at a.
+  const detached = menuItems(
+    { kind: TARGET.commit, sha: "c", subject: "third" },
+    context({ acting: { branch: null, top: "/r/api-topic" } }),
+  );
+  deepStrictEqual(marks(detached, "Revert in HEAD"), {
+    kind: SUBJECT.commit,
+    name: "a",
+  });
+});
+
+test("checking out origin's branch that has a local one of its name marks that one, from the menu and from a double click", () => {
+  const remoteDone = {
+    ...refs,
+    remote: [...refs.remote, { name: "origin/done", sha: "a" }],
+  };
+  const here = context({ refs: remoteDone });
+  deepStrictEqual(
+    marks(
+      menuItems({ kind: TARGET.remote, name: "origin/done" }, here),
+      "Check out done",
+    ),
+    onDone,
+  );
+  const fromColumn = checkoutItem(
+    { kind: TARGET.remote, name: "origin/done" },
+    here,
+  )?.action;
+  deepStrictEqual(fromColumn?.kind === ACTION.command && fromColumn.on, onDone);
+  /** @param {number} x */
+  const graphMark = (x) => {
+    const action = graphCheckoutItem(
+      x,
+      "a",
+      [{ kind: CHIP.remote, name: "origin/done" }],
+      1,
+      () => 0,
+      here,
+    )?.action;
+    return action?.kind === ACTION.command && action.on;
+  };
+  // One lane: the chip starts at 6 + 14 + 6; past it, the commit.
+  deepStrictEqual(graphMark(30), onDone);
+  deepStrictEqual(graphMark(400), { kind: SUBJECT.commit, name: "a" });
 });

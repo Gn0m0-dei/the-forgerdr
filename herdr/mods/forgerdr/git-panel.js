@@ -1,6 +1,6 @@
 // The Git panel: a repository's commit graph drawn in lanes, its branches, origin's, its tags and stashes
-// (bin/forge-git.sh), what a right click offers on each, which of those ask first, the rows of a commit's diff, and the
-// conflicts of an operation that stopped. Pure: Node tests it (test/herdr-git.test.mjs).
+// (bin/forge-git.sh), what a right click offers on each, which of those ask first, the rows its orders keep busy, the
+// rows of a commit's diff, and the conflicts of an operation that stopped. Pure: Node tests it (test/herdr-git.test.mjs).
 import { deepestHolder } from "./changes.js";
 import { counted } from "./format.js";
 import {
@@ -394,6 +394,44 @@ export const TARGET = Object.freeze({
 
 /** @typedef {{ [K in TargetKind]: { kind: K } & GitTargetFields[K] }[TargetKind]} GitTarget */
 
+// What an order acts on, the row the panel marks while it waits or runs: a branch, its own or origin's, by its name; a
+// commit; a stash, by the commit read there, as the stack moves while an order waits.
+export const SUBJECT = Object.freeze({
+  branch: "branch",
+  commit: "commit",
+  stash: "stash",
+});
+
+/** @typedef {typeof SUBJECT[keyof typeof SUBJECT]} SubjectKind */
+
+/** @typedef {{ kind: SubjectKind, name: string }} GitSubject */
+
+/** @param {string} name @returns {GitSubject} */
+const branchSubject = (name) => ({ kind: SUBJECT.branch, name });
+
+/** @param {string} sha @returns {GitSubject} */
+const commitSubject = (sha) => ({ kind: SUBJECT.commit, name: sha });
+
+/** @param {string} sha the commit read at the stash's place @returns {GitSubject} */
+const stashSubject = (sha) => ({ kind: SUBJECT.stash, name: sha });
+
+/** The row each target stands for; the local branches' head and a file in conflict for none. @type {{ readonly [K in TargetKind]: (target: GitTargetFields[K]) => GitSubject | null }} */
+const SUBJECT_OF = Object.freeze({
+  [TARGET.branch]: ({ name }) => branchSubject(name),
+  [TARGET.commit]: ({ sha }) => commitSubject(sha),
+  [TARGET.conflict]: () => null,
+  [TARGET.local]: () => null,
+  [TARGET.remote]: ({ name }) => branchSubject(name),
+  [TARGET.stash]: ({ sha }) => stashSubject(sha),
+});
+
+/**
+ * The row a target stands for, which shows the orders that act on it.
+ * @template {TargetKind} K
+ * @param {{ kind: K } & GitTargetFields[K]} target
+ */
+export const subjectOf = (target) => SUBJECT_OF[target.kind](target);
+
 // What a menu item does.
 export const ACTION = Object.freeze({
   command: "command",
@@ -414,15 +452,16 @@ export const ACTION = Object.freeze({
  */
 
 /**
- * The fields each action carries, by its kind: an operation and what it asks first; a name to ask for an operation, of
- * a subject (the commit a new branch or tag is made at, the branch renamed or given an upstream) with the field filled
- * in first; the checkout whose space to show; the worktree to remove, as the forge's Remove worktree does; the branch a
- * worktree is made on; a file to open in the IDE or in an editor.
+ * The fields each action carries, by its kind: an operation, what it asks first and the row its order changes; a name
+ * to ask for an operation, of a subject (the commit a new branch or tag is made at, the branch renamed or given an
+ * upstream) with the field filled in first, and the row its order marks (a new ref's source); the checkout whose space to show; the
+ * worktree to remove, as the forge's Remove worktree does; the branch a worktree is made on; a file to open in the IDE
+ * or in an editor.
  * @typedef {object} GitActionFields
- * @property {{ command: GitCommand, ask: Ask | null }} command
+ * @property {{ command: GitCommand, ask: Ask | null, on: GitSubject | null }} command
  * @property {{ editor: Editor, path: string }} editor
  * @property {{ top: string, path: string }} ide
- * @property {{ op: NameOp, top: string, subject: string, value: string }} name
+ * @property {{ op: NameOp, top: string, subject: string, value: string, on: GitSubject | null }} name
  * @property {{ top: string }} remove
  * @property {{ top: string }} show
  * @property {{ branch: string }} worktree
@@ -448,14 +487,26 @@ export const ACTION = Object.freeze({
  * @param {string} label
  * @param {string} top
  * @param {string | null} working
+ * @param {GitSubject | null} on the row the order changes
  * @returns {GitMenuItem}
  */
-const run = (op, args, label, top, working) => {
+const run = (op, args, label, top, working, on) => {
   const command = { args, label, op, top };
   return {
-    action: { ask: askOf(command, working), command, kind: ACTION.command },
+    action: { ask: askOf(command, working), command, kind: ACTION.command, on },
     label,
   };
+};
+
+/**
+ * The row an order that changes the checkout acted in marks: its branch, or the commit HEAD is on when detached.
+ * @param {MenuContext} context
+ * @returns {GitSubject | null}
+ */
+const actingSubject = ({ acting, refs }) => {
+  if (acting.branch !== null) return branchSubject(acting.branch);
+  const sha = refs.head[acting.top]?.sha;
+  return sha === undefined ? null : commitSubject(sha);
 };
 
 const ORIGIN = "origin/";
@@ -479,6 +530,7 @@ const rebaseAndMerge = ({ acting, working }, name, ref) =>
           `Rebase ${acting.branch} onto ${name}`,
           acting.top,
           working,
+          branchSubject(acting.branch),
         ),
         run(
           GIT_OP.merge,
@@ -486,6 +538,7 @@ const rebaseAndMerge = ({ acting, working }, name, ref) =>
           `Merge ${name} into ${acting.branch}`,
           acting.top,
           working,
+          branchSubject(acting.branch),
         ),
       ];
 
@@ -499,6 +552,7 @@ const deleteRemote = ({ refs, working }, name) =>
           `Delete ${ORIGIN}${name}`,
           refs.repo,
           working,
+          branchSubject(`${ORIGIN}${name}`),
         ),
       ]
     : [];
@@ -508,11 +562,12 @@ const deleteRemote = ({ refs, working }, name) =>
  * @param {string} subject
  * @param {string} top
  * @param {string} label
+ * @param {GitSubject} on the row the order changes, or its source for a new branch or tag
  * @param {string} [value] what the field holds first
  * @returns {GitMenuItem}
  */
-const asking = (op, subject, top, label, value = "") => ({
-  action: { kind: ACTION.name, op, subject, top, value },
+const asking = (op, subject, top, label, on, value = "") => ({
+  action: { kind: ACTION.name, on, op, subject, top, value },
   label,
 });
 
@@ -532,7 +587,14 @@ const showSpace = (top) => ({
  */
 const checkoutOf = ({ name, worktree }, { acting, refs, working }) => {
   if (worktree === null)
-    return run(GIT_OP.switch, [name], `Check out ${name}`, acting.top, working);
+    return run(
+      GIT_OP.switch,
+      [name],
+      `Check out ${name}`,
+      acting.top,
+      working,
+      branchSubject(name),
+    );
   if (worktree === acting.top) return null;
   if (worktree === refs.repo) return showSpace(worktree);
   return run(
@@ -541,6 +603,7 @@ const checkoutOf = ({ name, worktree }, { acting, refs, working }) => {
     `Check out ${name}, removing its worktree`,
     acting.top,
     working,
+    branchSubject(name),
   );
 };
 
@@ -553,9 +616,27 @@ const checkoutOf = ({ name, worktree }, { acting, refs, working }) => {
 const pullOf = ({ name, upstream, worktree }, { refs, working }) => {
   if (!refs.origin || upstream === null) return [];
   if (worktree !== null)
-    return [run(GIT_OP.pull, [], `Pull ${name}`, worktree, working)];
+    return [
+      run(
+        GIT_OP.pull,
+        [],
+        `Pull ${name}`,
+        worktree,
+        working,
+        branchSubject(name),
+      ),
+    ];
   return upstream.startsWith(ORIGIN)
-    ? [run(GIT_OP.fastForward, [name], `Pull ${name}`, refs.repo, working)]
+    ? [
+        run(
+          GIT_OP.fastForward,
+          [name],
+          `Pull ${name}`,
+          refs.repo,
+          working,
+          branchSubject(name),
+        ),
+      ]
     : [];
 };
 
@@ -575,6 +656,7 @@ const upstreamOf = ({ name, upstream }, { refs, working }) => {
             name,
             refs.repo,
             `Set upstream of ${name}…`,
+            branchSubject(name),
             refs.remote.some((one) => one.name === same) ? same : "",
           ),
         ]
@@ -588,6 +670,7 @@ const upstreamOf = ({ name, upstream }, { refs, working }) => {
             `Unset upstream of ${name}`,
             refs.repo,
             working,
+            branchSubject(name),
           ),
         ]),
   ];
@@ -607,7 +690,16 @@ const deleteOf = (branch, { acting, refs, working }) => {
     branch.ahead > 0 || (branch.upstream === null && !branch.held);
   const op = unpushed ? GIT_OP.deleteForce : GIT_OP.delete;
   if (worktree === null)
-    return [run(op, [name], `Delete ${name}`, refs.repo, working)];
+    return [
+      run(
+        op,
+        [name],
+        `Delete ${name}`,
+        refs.repo,
+        working,
+        branchSubject(name),
+      ),
+    ];
   return worktree === acting.top || worktree === refs.repo
     ? []
     : [
@@ -617,6 +709,7 @@ const deleteOf = (branch, { acting, refs, working }) => {
           `Delete ${name}, removing its worktree`,
           refs.repo,
           working,
+          branchSubject(name),
         ),
       ];
 };
@@ -639,7 +732,16 @@ const branchItems = (branch, context) => {
     ...rebaseAndMerge(context, name, `${REFS.heads}${name}`),
     ...pullOf(branch, context),
     ...(refs.origin
-      ? [run(GIT_OP.push, [name], `Push ${name}`, refs.repo, working)]
+      ? [
+          run(
+            GIT_OP.push,
+            [name],
+            `Push ${name}`,
+            refs.repo,
+            working,
+            branchSubject(name),
+          ),
+        ]
       : []),
     ...(refs.origin && remote !== undefined
       ? [
@@ -649,6 +751,7 @@ const branchItems = (branch, context) => {
             `Force push ${name} with lease`,
             refs.repo,
             working,
+            branchSubject(name),
           ),
         ]
       : []),
@@ -660,12 +763,26 @@ const branchItems = (branch, context) => {
             `Force push ${name}`,
             refs.repo,
             working,
+            branchSubject(name),
           ),
         ]
       : []),
     ...upstreamOf(branch, context),
-    asking(GIT_OP.branch, branch.sha, refs.repo, `New branch from ${name}…`),
-    asking(GIT_OP.rename, name, refs.repo, `Rename ${name}…`, name),
+    asking(
+      GIT_OP.branch,
+      branch.sha,
+      refs.repo,
+      `New branch from ${name}…`,
+      branchSubject(name),
+    ),
+    asking(
+      GIT_OP.rename,
+      name,
+      refs.repo,
+      `Rename ${name}…`,
+      branchSubject(name),
+      name,
+    ),
     ...(worktree === null
       ? [
           {
@@ -728,6 +845,7 @@ const remoteCheckout = (remote, context) => {
         `Check out ${name}`,
         context.acting.top,
         context.working,
+        branchSubject(remote),
       )
     : checkoutOf(local, context);
 };
@@ -740,7 +858,14 @@ const RESETS = Object.freeze(["soft", "mixed", HARD]);
  * @param {MenuContext} context
  */
 const commitCheckout = (sha, { acting, working }) =>
-  run(GIT_OP.detach, [sha], "Check out this commit", acting.top, working);
+  run(
+    GIT_OP.detach,
+    [sha],
+    "Check out this commit",
+    acting.top,
+    working,
+    commitSubject(sha),
+  );
 
 /**
  * @param {string} sha
@@ -750,6 +875,7 @@ const commitCheckout = (sha, { acting, working }) =>
 const commitItems = (sha, context) => {
   const { acting, refs, working } = context;
   const branch = acting.branch ?? "HEAD";
+  const changed = actingSubject(context);
   return [
     commitCheckout(sha, context),
     run(
@@ -758,8 +884,16 @@ const commitItems = (sha, context) => {
       `Cherry-pick into ${branch}`,
       acting.top,
       working,
+      changed,
     ),
-    run(GIT_OP.revert, [sha], `Revert in ${branch}`, acting.top, working),
+    run(
+      GIT_OP.revert,
+      [sha],
+      `Revert in ${branch}`,
+      acting.top,
+      working,
+      changed,
+    ),
     ...RESETS.map((mode) =>
       run(
         GIT_OP.reset,
@@ -767,10 +901,17 @@ const commitItems = (sha, context) => {
         `Reset ${branch} here: ${mode}`,
         acting.top,
         working,
+        changed,
       ),
     ),
-    asking(GIT_OP.branch, sha, refs.repo, "New branch here…"),
-    asking(GIT_OP.tag, sha, refs.repo, "New tag here…"),
+    asking(
+      GIT_OP.branch,
+      sha,
+      refs.repo,
+      "New branch here…",
+      commitSubject(sha),
+    ),
+    asking(GIT_OP.tag, sha, refs.repo, "New tag here…", commitSubject(sha)),
   ];
 };
 
@@ -821,6 +962,7 @@ const conflictItems = (path, { acting, editors, refs, working }) => {
             "Keep mine",
             acting.top,
             working,
+            null,
           ),
           run(
             sideFlag(state, SIDE.theirs),
@@ -828,8 +970,16 @@ const conflictItems = (path, { acting, editors, refs, working }) => {
             "Keep theirs",
             acting.top,
             working,
+            null,
           ),
-          run(GIT_OP.resolve, [path], "Mark resolved", acting.top, working),
+          run(
+            GIT_OP.resolve,
+            [path],
+            "Mark resolved",
+            acting.top,
+            working,
+            null,
+          ),
         ]),
   ];
 };
@@ -846,7 +996,9 @@ const localItems = (context) => {
   const merged = cleanable(context.refs);
   if (!merged.length) return [];
   const label = `Delete ${counted(merged.length, "merged branch", "merged branches")}`;
-  return [run(GIT_OP.clean, merged, label, context.refs.repo, context.working)];
+  return [
+    run(GIT_OP.clean, merged, label, context.refs.repo, context.working, null),
+  ];
 };
 
 /**
@@ -863,6 +1015,7 @@ const stashItems = (ref, sha, context) => [
     `Apply ${ref}`,
     context.acting.top,
     context.working,
+    stashSubject(sha),
   ),
   run(
     GIT_OP.stashDrop,
@@ -870,6 +1023,7 @@ const stashItems = (ref, sha, context) => [
     `Drop ${ref}`,
     context.refs.repo,
     context.working,
+    stashSubject(sha),
   ),
 ];
 
@@ -922,6 +1076,9 @@ export const CHIP_ROW = Object.freeze({
 
 /** Where a branch chip spans across its row. @typedef {{ chip: Chip, from: number, to: number }} ChipSpan */
 
+/** @param {Chip} chip */
+const isBranchChip = ({ kind }) => kind === CHIP.local || kind === CHIP.remote;
+
 /**
  * @param {Chip} chip
  * @param {(top: string) => number} golems
@@ -951,14 +1108,12 @@ const chipWidth = (chip, golems) => {
  */
 export const chipSpans = (chips, lanes, golems) => {
   let from = CHIP_ROW.edge + lanes * GRAPH.lane + CHIP_ROW.gap;
-  return chips
-    .filter(({ kind }) => kind === CHIP.local || kind === CHIP.remote)
-    .map((chip) => {
-      const to = from + chipWidth(chip, golems);
-      const span = { chip, from, to };
-      from = to + CHIP_ROW.gap;
-      return span;
-    });
+  return chips.filter(isBranchChip).map((chip) => {
+    const to = from + chipWidth(chip, golems);
+    const span = { chip, from, to };
+    from = to + CHIP_ROW.gap;
+    return span;
+  });
 };
 
 /**
@@ -1467,9 +1622,9 @@ export const failureText = ({ label, op }, message) => ({
 });
 
 /**
- * An order the menu or the dialog leaves for the panel: a command, in a repository, under a fresh id, and when it was
- * left.
- * @typedef {GitCommand & { id: string, repo: string, at: number }} GitOrder
+ * An order the menu, the dialog or the panel leaves: a command, in a repository, under a fresh id, what it acts on (null
+ * for no row: a continue or an abort, the merged branches cleaned, a file in conflict), and when it was left.
+ * @typedef {GitCommand & { id: string, repo: string, on: GitSubject | null, at: number }} GitOrder
  */
 
 // How long an order waits to run: one older was left before the app quit or the mod reloaded, and nobody waits on it.
@@ -1494,6 +1649,124 @@ export const splitOrders = (orders, now) => ({
  */
 export const restamped = (orders, now) =>
   orders.map((order) => ({ ...order, at: now }));
+
+/**
+ * What the session bar's copy, or the panel after an operation, last read of a repository: its refs, when they were
+ * published, and when the read started (none in what an older build kept).
+ * @typedef {{ at: number, from?: number, refs: RepoRefs }} ReadRefs
+ */
+
+/**
+ * The refs kept by repository with a read of one of them, started at from, or null to keep them as they are: two reads
+ * can run at once, the session bar's and the panel's after an operation, and the one started first may end last, so it
+ * never replaces a later one; nor does a read of what is kept already.
+ * @param {Record<string, ReadRefs>} kept
+ * @param {string} repo
+ * @param {RepoRefs} refs
+ * @param {number} from
+ * @param {number} now
+ * @returns {Record<string, ReadRefs> | null}
+ */
+export const withRead = (kept, repo, refs, from, now) => {
+  const was = kept[repo];
+  return was !== undefined &&
+    ((was.from ?? 0) > from ||
+      JSON.stringify(was.refs) === JSON.stringify(refs))
+    ? null
+    : { ...kept, [repo]: { at: now, from, refs } };
+};
+
+/**
+ * An order as a row or the panel's head shows it: its label, and whether it waits behind the one running.
+ * @typedef {{ label: string, waiting: boolean }} Busy
+ */
+
+/**
+ * What the orders of the repository shown keep busy: the rows they act on, by subject, and those that act on no row the
+ * panel holds, for its head.
+ * @typedef {{ rows: Map<string, Busy>, head: Busy[] }} BusyRows
+ */
+
+/**
+ * What the panel holds of the repository shown: its main checkout's folder, its refs and the commits its graph has read.
+ * @typedef {{ repo: string, refs: RepoRefs, commits: GraphCommit[] }} HeldRepo
+ */
+
+/** Whether the panel holds a subject's row, by its kind. @type {Record<SubjectKind, (held: HeldRepo, name: string) => boolean>} */
+const HOLDS = {
+  [SUBJECT.branch]: ({ refs }, name) =>
+    refs.local.some((one) => one.name === name) ||
+    refs.remote.some((one) => one.name === name),
+  [SUBJECT.commit]: ({ commits }, name) =>
+    commits.some(({ sha }) => sha === name),
+  [SUBJECT.stash]: ({ refs }, name) =>
+    refs.stashes.some(({ sha }) => sha === name),
+};
+
+/** @param {GitSubject} subject */
+const subjectKey = ({ kind, name }) => `${kind}:${name}`;
+
+/**
+ * What the orders of the repository shown keep busy, the one running first, then those waiting, the oldest first: on a
+ * row two orders share, the first shows. An order whose row went before it ran (a branch deleted, renamed or pruned, a
+ * stash dropped) or is not read yet goes to the head, with those that act on no row.
+ * @param {GitOrder | null} running
+ * @param {GitOrder[]} waiting the oldest first
+ * @param {HeldRepo} held
+ * @returns {BusyRows}
+ */
+export const busyRows = (running, waiting, held) => {
+  const orders = [
+    ...(running === null ? [] : [{ order: running, queued: false }]),
+    ...waiting.map((order) => ({ order, queued: true })),
+  ]
+    .filter(({ order }) => order.repo === held.repo)
+    .map(({ order: { label, on }, queued }) => ({
+      busy: { label, waiting: queued },
+      on: on !== null && HOLDS[on.kind](held, on.name) ? on : null,
+    }));
+  /** @type {Map<string, Busy>} */
+  const rows = new Map();
+  for (const { busy, on } of orders)
+    if (on !== null && !rows.has(subjectKey(on)))
+      rows.set(subjectKey(on), busy);
+  return {
+    head: orders.filter(({ on }) => on === null).map(({ busy }) => busy),
+    rows,
+  };
+};
+
+/**
+ * What a row shows busy with, of the subjects it stands for: the order running before one that waits; null for none.
+ * @param {BusyRows} busy
+ * @param {GitSubject[]} subjects
+ * @returns {Busy | null}
+ */
+export const busyOf = ({ rows }, subjects) => {
+  const found = subjects.flatMap(
+    (subject) => rows.get(subjectKey(subject)) ?? [],
+  );
+  const [first = null] = found;
+  return found.find(({ waiting }) => !waiting) ?? first;
+};
+
+/**
+ * What a commit's row stands for, busy: the commit, and its branches' chips, its own and origin's.
+ * @param {string} sha
+ * @param {Chip[]} chips the row's
+ * @returns {GitSubject[]}
+ */
+export const commitSubjects = (sha, chips) => [
+  commitSubject(sha),
+  ...chips.filter(isBranchChip).map(({ name }) => branchSubject(name)),
+];
+
+/**
+ * What a busy row or the panel's head says of its order.
+ * @param {Busy} busy
+ */
+export const busyWords = ({ label, waiting }) =>
+  waiting ? `waiting: ${label}` : `${label}…`;
 
 // The graph and the column share the panel's width by a divider the human drags: the column keeps the width it was
 // left at, the graph takes the rest, each at least its least. The divider's grip between them.

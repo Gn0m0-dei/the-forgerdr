@@ -7,9 +7,10 @@ import { h_flex, v_flex } from "gpui-base";
 import { div } from "gpui-kit";
 import { CODE, codeWindow } from "../round.js";
 import { checkBox } from "./forms.js";
+import { workingDots } from "./motion.js";
 import { ICON, icon } from "./sprites.js";
 import { fill, text, wrapped } from "./text.js";
-import { motionOn, NONE, tokens, withAlpha } from "./tokens.js";
+import { NONE, tokens, withAlpha } from "./tokens.js";
 
 /** @typedef {import("gpui-kit").Color} Color */
 /** @typedef {import("gpui-kit").NativeElement} NativeElement */
@@ -481,9 +482,6 @@ export const draftCard = ({
     );
 };
 
-// The dots after a thinking golem's words, a frame each, natively stepped.
-const THINKING = Object.freeze({ dots: ["", ".", "..", "..."], ms: 450 });
-
 /**
  * What the golem is doing while it thinks, in a line, its dots stepping after it (still with the motion off).
  * @param {string} words
@@ -496,11 +494,7 @@ export const thinkingLine = (words) => {
     .py(6)
     .child(icon(ICON.golem, k.working))
     .child(text(words, "ui", 13, k.working))
-    .child(
-      motionOn()
-        ? text("", "ui", 13, k.working).w(20).frames(THINKING.dots, THINKING.ms)
-        : text("...", "ui", 13, k.working).w(20),
-    );
+    .child(workingDots(13, k.working, 20));
 };
 
 /**
