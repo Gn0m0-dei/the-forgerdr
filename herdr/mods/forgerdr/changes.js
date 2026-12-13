@@ -1,7 +1,8 @@
 // The Changes panel: what the shown forge holds uncommitted, checkout by checkout (bin/forge-changes.sh), the comments
 // the human writes on its lines, which stay until they are sent, the AI sessions of the forge they can go to, and the
 // one prompt that takes them all there: each comment's file by its whole path, its line, its code and what the human
-// says. Nothing reads meaning into a comment: it is the human's own words for the session that gets them.
+// says. Nothing reads meaning into a comment: it is the human's own words for the session that gets them. And what a
+// right click throws away, a file's changes or one hunk, and what the question before it says.
 // Pure: Node tests it (test/herdr-changes.test.mjs).
 import { forgeTree, groupForges } from "./forges.js";
 import { FORGE_LABEL, parentOf } from "./lanes.js";
@@ -10,6 +11,7 @@ import {
   capRows,
   diffRows,
   FILE_STATUS,
+  LINE_KIND,
   moreNote,
   parseDiff,
   plain,
@@ -19,6 +21,7 @@ import {
   startsFolded,
 } from "./round.js";
 import { paneLabel } from "./sessions.js";
+import { AT_WORK } from "./worktrees.js";
 
 /** @typedef {import("herdr").AgentInfo} AgentInfo */
 /** @typedef {import("herdr").Status} Status */
@@ -512,7 +515,20 @@ export const shownForge = (spaces, git, folders) => {
 
 /** @typedef {import("./round.js").DiffFile} DiffFile */
 /** @typedef {import("./round.js").DiffLine} DiffLine */
+/** @typedef {import("./round.js").FileStatus} FileStatus */
+/** @typedef {import("./round.js").Hunk} Hunk */
 /** @typedef {import("./round.js").ParsedDiff} ParsedDiff */
+/** @typedef {import("./git-panel.js").FailureLine} FailureLine */
+/** @typedef {import("./git-panel.js").FailureText} FailureText */
+/** @typedef {import("./ide.js").IdeOn} IdeOn */
+
+/**
+ * What a right click on a row of a checkout's diff throws away: all of a file's changes, or one hunk of them.
+ * @typedef {object} Discard
+ * @property {string} top the file's checkout: a submodule's own for a file in it
+ * @property {DiffFile} file
+ * @property {Hunk | null} hunk the one hunk; null for all of the file
+ */
 
 // The rows' heights in pixels: the list draws only the rows on screen, so it is told every row's height.
 export const ROW_HEIGHT = Object.freeze({
@@ -530,14 +546,15 @@ export const ROW_HEIGHT = Object.freeze({
 });
 
 /**
- * A row of the panel's one list.
+ * A row of the panel's one list. A file's, a hunk's and a line's carry what a right click on them throws away, none
+ * when they offer nothing (discardOf).
  * @typedef {{ key: string, height: number } & (
  *   { kind: "repo", name: string, files: number, open: boolean }
  *   | { kind: "checkout", checkout: Checkout, comments: number, open: boolean }
  *   | { kind: "note", words: string, failed: boolean }
- *   | { kind: "file", top: string, file: DiffFile, comments: number, open: boolean }
- *   | { kind: "hunk", header: string }
- *   | { kind: "line", top: string, path: string, line: DiffLine }
+ *   | { kind: "file", top: string, file: DiffFile, comments: number, open: boolean, discard: Discard | null }
+ *   | { kind: "hunk", header: string, discard: Discard | null }
+ *   | { kind: "line", top: string, path: string, line: DiffLine, discard: Discard | null }
  *   | { kind: "comment", comment: ChangeComment, outdated: boolean, away: boolean }
  *   | { kind: "writing", id: string | null })} PanelRow
  */
@@ -616,6 +633,25 @@ const noteRow = (key, words, failed = false) => ({
   words,
 });
 
+/** @param {string} top @param {DiffFile} file @returns {Discard | null} */
+const fileDiscard = (top, file) =>
+  file.gitlink ? null : { file, hunk: null, top };
+
+/**
+ * What a right click on a hunk's head or on one of its lines throws away: that hunk. Nothing for a submodule's entry,
+ * nor for the last hunk of a diff its cap cut short, which may be cut too: forge-git.sh refuses a hunk it does not find
+ * whole.
+ * @param {string} top
+ * @param {DiffFile} file
+ * @param {Hunk} hunk
+ * @param {Pick<ParsedDiff, "files" | "cut">} diff
+ * @returns {Discard | null}
+ */
+const hunkDiscard = (top, file, hunk, { files, cut }) => {
+  const cutShort = cut && file === files.at(-1) && hunk === file.hunks.at(-1);
+  return file.gitlink || cutShort ? null : { file, hunk, top };
+};
+
 /**
  * An unfolded checkout's rows: its diff, file by file, with the comments under their lines; the ones whose line the
  * diff no longer shows first.
@@ -662,6 +698,7 @@ const checkoutRows = ({ top }, view) => {
             {
               comments: mine.filter((comment) => comment.path === row.file.path)
                 .length,
+              discard: fileDiscard(top, row.file),
               file: row.file,
               height: ROW_HEIGHT.file,
               key,
@@ -676,11 +713,18 @@ const checkoutRows = ({ top }, view) => {
           ];
         if (row.kind === "hunk")
           return [
-            { header: row.header, height: ROW_HEIGHT.hunk, key, kind: "hunk" },
+            {
+              discard: hunkDiscard(top, row.file, row.hunk, read.diff),
+              header: row.header,
+              height: ROW_HEIGHT.hunk,
+              key,
+              kind: "hunk",
+            },
           ];
         if (row.kind === "line")
           return [
             {
+              discard: hunkDiscard(top, row.file, row.hunk, read.diff),
               height: ROW_HEIGHT.line,
               key,
               kind: "line",
@@ -847,6 +891,217 @@ export const rowPart = (row, fromEnd, down) => {
       : ROW_PART.body;
   }
   return ROW_PART.body;
+};
+
+/**
+ * What a right click on a row throws away: a file's changes on its head, a hunk on its head or on any of its lines;
+ * nothing on any other row.
+ * @param {PanelRow} row
+ * @returns {Discard | null}
+ */
+export const discardOf = (row) =>
+  row.kind === "file" || row.kind === "hunk" || row.kind === "line"
+    ? row.discard
+    : null;
+
+/** @type {Record<import("./round.js").LineKind, string>} */
+const LINE_PREFIX = {
+  [LINE_KIND.add]: "+",
+  [LINE_KIND.ctx]: " ",
+  [LINE_KIND.del]: "-",
+};
+
+/**
+ * The hunk as bin/forge-git.sh discard-hunk takes it, the panel having shown it: its header line, then each line with
+ * its space, - or +, each ending in a newline.
+ * @param {Hunk} hunk
+ */
+export const hunkFile = ({ header, lines }) =>
+  `${[header, ...lines.map((line) => `${LINE_PREFIX[line.kind]}${line.text}`)].join("\n")}\n`;
+
+// A hunk's @@ line up to its second @@: the lines it covers, without the code git quotes after them.
+const HUNK_RANGE = /^@@ [^@]* @@/;
+
+/**
+ * A discard as the Changes panel names it: the label of its question, its failure and its done line.
+ * @param {Discard} discard
+ */
+export const discardLabel = ({ hunk }) =>
+  hunk === null ? "Discard a file's changes" : "Discard a hunk";
+
+/**
+ * What a discard throws away, in a line of its own: the file, and a hunk's lines.
+ * @param {Discard} discard
+ * @returns {FailureLine}
+ */
+export const discardedLine = ({ file, hunk }) => ({
+  file: true,
+  text:
+    hunk === null
+      ? file.path
+      : `${file.path} ${HUNK_RANGE.exec(hunk.header)?.at(0) ?? hunk.header}`,
+});
+
+/** @param {string} text @returns {FailureLine} */
+const said = (text) => ({ file: false, text });
+
+const EVERY_CHANGE =
+  "Every change to it goes, staged or not: it goes back to what HEAD holds.";
+const ONE_HUNK = "This hunk goes; the file's other changes stay.";
+
+/**
+ * What goes, in words, by what is discarded and the file's status: a new file goes whole and a deleted one comes back,
+ * its one hunk being all of it.
+ * @type {Record<"file" | "hunk", Record<FileStatus, string>>}
+ */
+const WHAT_GOES = {
+  file: {
+    [FILE_STATUS.added]: "A new file: it is deleted.",
+    [FILE_STATUS.deleted]: "A deleted file: it comes back as HEAD holds it.",
+    [FILE_STATUS.modified]: EVERY_CHANGE,
+    [FILE_STATUS.renamed]: EVERY_CHANGE,
+  },
+  hunk: {
+    [FILE_STATUS.added]: "It is all of this new file: the file is deleted.",
+    [FILE_STATUS.deleted]:
+      "It is all of this deleted file: it comes back as HEAD holds it.",
+    [FILE_STATUS.modified]: ONE_HUNK,
+    [FILE_STATUS.renamed]: ONE_HUNK,
+  },
+};
+
+/**
+ * Who else stands where a discard throws away: the AI session at work there, by its title (workingOn); whether the IDE
+ * holds the file unsaved, null when that is unknown (heldUnsaved).
+ * @typedef {{ agent: string | null, unsaved: boolean | null }} DiscardAround
+ */
+
+/** What git-ask says before a discard: its title, its lines and its yes. @typedef {FailureText & { confirm: string }} DiscardWords */
+
+/**
+ * What a right click to discard opens: the question, or why it is refused (git-panel.js discardFailure words it).
+ * @typedef {{ words: DiscardWords } | { refused: string }} DiscardAsk
+ */
+
+/**
+ * What a right click to discard opens. The question names what goes and says a copy is kept first; it names the AI
+ * session at work there, whose work it changes, and says so when what the IDE holds unsaved could not be read. A file
+ * the IDE holds unsaved is refused: the IDE would write its edits back over the discard.
+ * @param {Discard} discard
+ * @param {DiscardAround} around
+ * @returns {DiscardAsk}
+ */
+export const discardAsk = (discard, { agent, unsaved }) => {
+  if (unsaved === true)
+    return {
+      refused:
+        "The IDE holds it unsaved: save or close it there first, then discard it.",
+    };
+  return {
+    words: {
+      confirm: "Discard",
+      lines: [
+        discardedLine(discard),
+        said(
+          WHAT_GOES[discard.hunk === null ? "file" : "hunk"][
+            discard.file.status
+          ],
+        ),
+        // The state folder is the one forge-git.sh finds, which XDG_STATE_HOME moves and the app cannot read: the done
+        // line gives its path.
+        said("A copy is kept first, in forgerdr's state folder."),
+        ...(agent === null
+          ? []
+          : [said(`${agent} is at work in ${discard.top}.`)]),
+        ...(unsaved === null
+          ? [
+              said(
+                "What the IDE holds unsaved here could not be read: if it has this file open with changes, save or close it there first.",
+              ),
+            ]
+          : []),
+      ],
+      title: discardLabel(discard),
+    },
+  };
+};
+
+/**
+ * What the panel says once a discard is done: what went, and where forge-git.sh kept its copy.
+ * @param {Discard} discard
+ * @param {string} kept the copy's folder, as forge-git.sh answered
+ */
+export const discardDone = ({ file, hunk }, kept) =>
+  `Discarded ${hunk === null ? "" : "a hunk of "}${file.path}: a copy is in ${kept}`;
+
+/**
+ * Whether the IDE holds a file unsaved: the live ttt open on the file's checkout lists it (a submodule's file is edited
+ * from its superproject's); null when that ttt's state was not read.
+ * @param {IdeOn | null} on the live ttt open there (ide.js ideOn); null with none
+ * @param {string} path the file's, whole, as the ttt lists it
+ * @returns {boolean | null}
+ */
+export const heldUnsaved = (on, path) =>
+  on === null ? false : (on.unsaved?.includes(path) ?? null);
+
+/**
+ * The AI sessions of the forge's spaces outside git, by their space's folder: a parent folder of repositories, whose
+ * sessions work in every checkout under it. git-panel.js sessionsAt finds the others, by their space's checkout.
+ * @param {SessionOption[]} options the forge's sessions (sessionOptions)
+ * @param {Record<string, string>} spaceOf each session's space, by its terminal
+ * @param {Record<string, Pick<PlaceGit, "top"> | null>} places what git says of each space
+ * @param {Record<string, Folder>} folders what each space outside git holds, by its id
+ * @returns {Map<string, SessionOption[]>} by folder
+ */
+export const sessionsInFolders = (options, spaceOf, places, folders) => {
+  /** @param {SessionOption} option */
+  const folderOf = (option) => {
+    const space = spaceOf[option.terminal] ?? "";
+    return (places[space] ?? null) === null ? (folders[space]?.root ?? "") : "";
+  };
+  return Map.groupBy(
+    options.filter((option) => folderOf(option) !== ""),
+    folderOf,
+  );
+};
+
+/**
+ * The forge's AI sessions by where they work: in a checkout, by its folder (git-panel.js sessionsAt), and in a parent
+ * folder of repositories, by that folder (sessionsInFolders).
+ * @typedef {{ at: Map<string, SessionOption[]>, inFolders: Map<string, SessionOption[]> }} SessionsByPlace
+ */
+
+/**
+ * The AI session at work where a discard in a checkout changes files, by its title: in that checkout or, for a
+ * submodule, in the checkout it is in, whose session works on its files too; or in a parent folder that holds it.
+ * Null with none.
+ * @param {Checkout[]} checkouts the forge's (checkoutsOf)
+ * @param {string} top the checkout discarded in
+ * @param {SessionsByPlace} sessions
+ * @returns {string | null}
+ */
+export const workingOn = (checkouts, top, { at, inFolders }) => {
+  const submodule = checkouts.some(
+    (checkout) => checkout.top === top && checkout.submodule,
+  );
+  const holder = submodule
+    ? deepestHolder(
+        checkouts
+          .filter((checkout) => !checkout.submodule)
+          .map((checkout) => checkout.top),
+        top,
+      )
+    : null;
+  return (
+    [
+      ...[top, ...(holder === null ? [] : [holder])].flatMap(
+        (one) => at.get(one) ?? [],
+      ),
+      ...[...inFolders]
+        .filter(([folder]) => top === folder || top.startsWith(`${folder}/`))
+        .flatMap(([, sessions]) => sessions),
+    ].find(({ status }) => AT_WORK.has(status))?.title ?? null
+  );
 };
 
 /**

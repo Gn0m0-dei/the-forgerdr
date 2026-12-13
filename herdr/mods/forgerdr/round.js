@@ -565,7 +565,7 @@ export const feedbackOf = (round, comments) => {
 /**
  * @template {LineComment} [T=RoundComment]
  * @typedef {{ key: string, file: DiffFile } & (
- *   { kind: "file" } | { kind: "hunk", header: string } | { kind: "line", line: DiffLine }
+ *   { kind: "file" } | { kind: "hunk", header: string, hunk: Hunk } | { kind: "line", line: DiffLine, hunk: Hunk }
  *   | { kind: "comments", side: Side, number: number, comments: T[] }
  *   | { kind: "compose", side: Side, number: number } | { kind: "outdated", comments: T[] })} DiffRow
  */
@@ -608,12 +608,14 @@ export const diffRows = (files, view) =>
       rows.push({
         file,
         header: hunk.header,
+        hunk,
         key: `hunk:${file.path}:${hunk.header}`,
         kind: "hunk",
       });
       for (const line of hunk.lines) {
         rows.push({
           file,
+          hunk,
           key: `line:${file.path}:${line.old ?? ""}:${line.new ?? ""}`,
           kind: "line",
           line,

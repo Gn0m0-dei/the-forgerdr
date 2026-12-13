@@ -3,7 +3,10 @@
 // module writes, so they outlive the panel, the space shown and the app until they are sent; and both published to
 // every copy through shared state. The session bar's copy follows the forge (it always shows), so the Changes button
 // tells of changes with the panel shut; the panel's copy reads what it publishes, the IDE panel the checkouts too, why
-// the last read failed, and asks for another read.
+// the last read failed, and asks for another read. And a file's changes or a hunk thrown away, through
+// bin/forge-git.sh, once the dialog that asks it says yes.
+// biome-ignore lint/style/useNodejsImportProtocol: the herdr runtime names its module "crypto", not "node:crypto"
+import { randomUUID } from "crypto";
 import {
   exec,
   home,
@@ -12,21 +15,29 @@ import {
   shared,
   watchFolder,
   window,
+  writeTextFile,
 } from "herdr";
 import {
   checkoutsOf,
   gitOnly,
+  hunkFile,
   parseComments,
   serializeComments,
 } from "../changes.js";
+import { discardFailure, GIT_OP } from "../git-panel.js";
 import { ROOT } from "../name.js";
+import { runDiscard } from "./git-panel.js";
 import { logError } from "./log.js";
 import { rewriteTextFile } from "./rewrite.js";
 
 /** @typedef {import("gpui-kit").AsyncContext} AsyncContext */
 /** @typedef {import("gpui-kit").Task} Task */
 /** @typedef {import("../changes.js").ChangeComment} ChangeComment */
+/** @typedef {import("../changes.js").Discard} Discard */
 /** @typedef {import("../changes.js").TreeRepo} TreeRepo */
+/** @typedef {import("../git-panel.js").FailureText} FailureText */
+/** @typedef {import("../round.js").Hunk} Hunk */
+/** @typedef {import("./git-panel.js").RunAnswer} RunAnswer */
 
 const SCRIPT = `${ROOT}/bin/forge-changes.sh`;
 // git status runs in every checkout of the forge, and a diff reads a whole checkout: a big one takes a while.
@@ -35,6 +46,7 @@ const TIMEOUT = Object.freeze({ diff: 30_000, tree: 60_000 });
 const KEY = Object.freeze({
   ask: "forgerdr.changes.ask",
   comments: "forgerdr.changes.comments",
+  discard: "forgerdr.changes.discard",
   failure: "forgerdr.changes.failure",
   tree: "forgerdr.changes",
 });
@@ -56,6 +68,9 @@ const WATCHED = 24;
 // forge: the default folder only, as the inbox's (bridges/inbox.js).
 const folder = () => `${home()}/.local/state/forgerdr/changes`;
 const commentsFile = () => `${folder()}/comments.json`;
+// What starts the name of a hunk handed to forge-git.sh in the folder: forge-changes.sh own takes away the ones an app
+// that stopped mid-discard left there.
+const HUNK_PREFIX = "hunk-";
 
 /** forge-changes.sh tree prints the forge's repositories. @type {(text: string) => TreeRepo[]} */
 const parseTree = JSON.parse;
@@ -187,6 +202,77 @@ export const changeComments = async (change) => {
   } catch (error) {
     return String(error);
   }
+};
+
+/**
+ * Says yes to the discard the Changes panel asked about, by the id it asked under: the panel holds what goes.
+ * @param {string} id
+ */
+export const sayDiscard = (id) => setShared(KEY.discard, id);
+
+/**
+ * Whether the yes to the discard asked under an id came; taken, so the discard runs once.
+ * @param {string} id
+ */
+export const tookDiscard = (id) => {
+  if (shared(KEY.discard) !== id) return false;
+  setShared(KEY.discard, null);
+  return true;
+};
+
+/** @param {string} path */
+const removeFile = async (path) => {
+  try {
+    const removed = await exec("rm", ["-f", "--", path]);
+    if (removed.code !== 0)
+      logError(`changes: ${path} could not be removed`, removed.stderr);
+  } catch (error) {
+    logError(`changes: ${path} could not be removed`, error);
+  }
+};
+
+/**
+ * Throws away a hunk of a file: forge-git.sh takes the hunk in a file, which goes in the panel's folder, the user's
+ * alone since it holds code, and goes after.
+ * @param {string} top the file's checkout
+ * @param {string} path the file's, in it
+ * @param {Hunk} hunk
+ * @returns {Promise<RunAnswer>}
+ */
+const discardHunk = async (top, path, hunk) => {
+  const held = `${folder()}/${HUNK_PREFIX}${randomUUID()}`;
+  try {
+    const owned = await exec("bash", [SCRIPT, "own", folder()]);
+    if (owned.code !== 0)
+      return { ok: false, said: `forge-changes.sh own: ${failure(owned)}` };
+    await writeTextFile(held, hunkFile(hunk), null);
+    return await runDiscard(top, [GIT_OP.discardHunk, path, held]);
+  } catch (error) {
+    return { ok: false, said: String(error) };
+  } finally {
+    await removeFile(held);
+  }
+};
+
+/**
+ * What came of a discard: where forge-git.sh kept a copy of what went, or what the dialog says of why nothing went.
+ * @typedef {{ kept: string } | { failure: FailureText }} Discarded
+ */
+
+/**
+ * Throws away a file's changes or one hunk of them, forge-git.sh keeping a copy first. Never throws.
+ * @param {Discard} discard
+ * @returns {Promise<Discarded>}
+ */
+export const discardChange = async (discard) => {
+  const { file, hunk, top } = discard;
+  const answer =
+    hunk === null
+      ? await runDiscard(top, [GIT_OP.discard, file.path])
+      : await discardHunk(top, file.path, hunk);
+  return answer.ok
+    ? { kept: answer.said }
+    : { failure: discardFailure(discard, answer.said) };
 };
 
 // What ends a wait of the follower: a checkout changed, it was woken (another forge is shown), or the clock; or only
