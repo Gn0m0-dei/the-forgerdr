@@ -3,9 +3,10 @@
 // several repositories, a list to pick the one shown, which follows the shown space until one is picked by hand there.
 // A click on a commit shows its files and its diff below; one on a branch goes to its commit. A right click opens what
 // applies there (roles/git-menu.js), which leaves orders this copy runs one at a time, in the checkout acted in: the
-// shown space's. While an order runs or waits, the row it changes shows dots, in the column and in the graph; one with
-// no row the panel holds waits in the head. When an operation stops on conflicts, a strip lists the files, each with
-// its own menu, and offers to send them all to an AI session, to continue once none is left, or to abort.
+// shown space's; a double click checks out what it lands on, as that menu's item would. While an order runs or waits,
+// the row it changes shows dots, in the column and in the graph; one with no row the panel holds waits in the head.
+// When an operation stops on conflicts, a strip lists the files, each with its own menu, and offers to send them all to
+// an AI session, to continue once none is left, or to abort.
 // The session bar's copy reads the refs and fetches origin (bridges/git-panel.js); this copy reads the graph in batches
 // of commits as the list nears its end, and lays out the rows in tasks: a long history takes longer than a render. A
 // commit's diff is coloured by its syntax a few hunks at a time, those on screen first, in tasks (highlight.js).
@@ -163,7 +164,6 @@ const DETAIL_LEAST = 160;
 const CONFLICTS_SHOWN = 5;
 // What the panel keeps in its own storage: the AI session the conflicts went to last, and the column's width.
 const STORE = Object.freeze({ column: "git.split", session: "git.session" });
-// The presses a double click is.
 const DOUBLE_CLICK = 2;
 // The panel's border, on each side.
 const PANEL_BORDER = 2;

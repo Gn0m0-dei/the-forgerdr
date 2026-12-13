@@ -1,15 +1,15 @@
 // The forge's sidebar (design 04): its gnome, the tree of the forge the window shows (the repository, its main
 // checkout and worktrees, the golems at work in each and their subagents; for a parent folder of repositories, the
 // folder with its own golems and every repository under it; a space inside a submodule under the checkout that holds
-// it) and the forge's heat at its foot. Narrower
-// than a rail, it shows the golems alone (design 04b). Under the gnome, START WORK opens the forge's Start work
-// (roles/start.js), a hammer on the rail, and the cog beside it the forge's settings (its gnome's dialog, for now); at its foot, the forge's mode opens the mode dialog (roles/mode.js). A double
-// click on the gnome opens its dialog (roles/gnome.js), a right click the forge's menu, as on its tab. A review session
-// is drawn as the reviewer golem (specials.js), and once parked behind its view leaves the tree for its PULL REQUESTS
-// group, a row each, which a click takes to the review; a security session, parked behind its Security tab, is drawn
-// as the warden reading TRIAGE, under the session that launched it, and a click takes to its tab. It also asks git
-// about every space's place, which the app does not tell, and publishes it for the top bar (bridges/git.js), keeping
-// what it knew until git answers again.
+// it) and, at its foot, the forge's mode, which opens the mode dialog (roles/mode.js). Narrower than a rail, it shows
+// the golems alone (design 04b). Under the gnome, START WORK opens the forge's Start work (roles/start.js), a hammer on
+// the rail, and the cog beside it the forge's settings (its gnome's dialog, for now). A double click on the gnome opens
+// its dialog (roles/gnome.js), a right click the forge's menu, as on its tab. A review session is drawn as the reviewer
+// golem (specials.js), and once parked behind its view leaves the tree for its PULL REQUESTS group, a row each, which a
+// click takes to the review; a security session, parked behind its Security tab, is drawn as the warden reading
+// TRIAGE, under the session that launched it, and a click takes to its tab. It also asks git about every space's place,
+// which the app does not tell, and publishes it for the top bar (bridges/git.js), keeping what it knew until git
+// answers again.
 import { h_flex, v_flex } from "gpui-base";
 import { div } from "gpui-kit";
 import { checking, focused, notify, run, spaces, terminals } from "herdr";
@@ -651,7 +651,6 @@ export const sidebar = (cx) => {
         index,
       );
     };
-    // The forge's settings: its gnome, for now.
     const editForge = () => openGnome({ forge: forge.main.name, key, name });
 
     if (width < RAIL) {

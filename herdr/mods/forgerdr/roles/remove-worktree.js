@@ -1,10 +1,10 @@
 // The Remove worktree dialog (design 16b): which panes close with the worktree, that its branch stays, and what keeps it
 // from going, in one of three ways. With nothing in the way it asks to confirm; with uncommitted files it lists them and
 // offers to throw them away with it; one with submodules goes only by force, which git does without looking inside, so
-// it says what that takes and asks for it outright; with a golem at work or waiting on the human in one of its spaces it removes
-// nothing until the golem is done, and it follows the golem live. The removal is bin/forge-worktree-remove.sh's, which
-// checks again. Opened from a forge's menu on a worktree's space and from forgerdr.worktree-remove; Enter removes it,
-// Shift+Enter throws the changes away with it, or removes by force.
+// it says what that takes and asks for it outright; with a golem at work or waiting on the human in one of its spaces it
+// removes nothing until the golem is done, and it follows the golem live. The removal is bin/forge-worktree-remove.sh's,
+// which checks again. Opened from a forge's menu on a worktree's space and from forgerdr.worktree-remove; Enter removes
+// it, Shift+Enter throws the changes away with it, or removes by force.
 import { h_flex, v_flex } from "gpui-base";
 import {
   checking,

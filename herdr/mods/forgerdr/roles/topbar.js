@@ -1,8 +1,7 @@
 // The window's top bar (design 04): a forge tab per repository (its main checkout and its worktrees, which the sidebar
 // lists; a space outside git is a forge of its own) with its gnome and what its golems do, the tab that opens a space,
 // the forge floor, which opens over the window (roles/floor.js), the inbox of what waits on the human, which opens its
-// drawer (roles/inbox.js), and the command palette. The bar
-// drags the window; its controls do not.
+// drawer (roles/inbox.js), and the command palette. The bar drags the window; its controls do not.
 // A forge tab does what the app's own space list does, on the space it shows (the open one, else the last one shown,
 // else its main checkout's): a click shows it, its ✕ or a middle click closes it (the app confirms), and a right click
 // opens its menu: the dialog of its gnome (roles/gnome.js), then what the app's space menu does (rename, worktrees,
@@ -81,10 +80,7 @@ const closeSpace = (id) => run("space.close", { id });
  */
 export const topbar = (cx) => {
   const strip = ScrollHandle.new();
-  // The mod's own key commands come here, the one copy that is always shown: forgerdr.motion turns the motion off or on,
-  // forgerdr.lanes folds or unfolds the golem lanes, forgerdr.start opens Start work on the forge shown,
-  // forgerdr.mode its mode, forgerdr.worktree-new and forgerdr.worktree-remove its worktree dialogs, forgerdr.inbox
-  // opens or closes the inbox's drawer, forgerdr.floor opens the forge floor and forgerdr.manual the smith's manual.
+  // The mod's own key commands come here, the one copy that is always shown, each by its name after "forgerdr.".
   /** @type {Readonly<Record<string, () => void>>} */
   const handlers = Object.freeze({
     floor: openFloor,
@@ -191,19 +187,16 @@ export const topbar = (cx) => {
     forge.spaces.find((space) => space.id === lastShown.get(forge.key)) ??
     forge.main;
 
-  // The forge shown, if any.
   const forgeShown = () =>
     groupForges(spaces(), readSpacesGit(), readFolders()).find((one) =>
       one.spaces.some((space) => space.active),
     );
 
-  // Start work on the forge shown, on the space it shows.
   const startShown = () => {
     const forge = forgeShown();
     if (forge !== undefined) openStart(forge, shownIn(forge));
   };
 
-  // The mode of the forge shown.
   const modeShown = () => {
     const forge = forgeShown();
     if (forge !== undefined)

@@ -1,6 +1,7 @@
 // The golem lanes under the panes (design 04), an accordion that stays whatever tab shows: the golems the sessions of the
-// active space spawned (of every space of its forge, when that is a parent folder of repositories), the most urgent first, each with what it is doing, its context, how long it has been at it and
-// its status. Folded, one line: the arrow, how many there are and the most urgent; with none, "no golems at work".
+// active space spawned (of every space of its forge, when that is a parent folder of repositories), the most urgent
+// first, each with what it is doing, its context, how long it has been at it and its status. Folded, one line: the
+// arrow, how many there are and the most urgent; with none, "no golems at work".
 // Unfolded, every lane. A security session another launched is drawn as the warden reading TRIAGE (specials.js). A lane
 // goes to its terminal on a click (a subagent inside a session, to that session's). The session bar sizes the block to
 // the fold (roles/sessions.js).

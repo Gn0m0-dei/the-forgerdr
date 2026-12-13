@@ -497,7 +497,8 @@ export const inbox = (cx) => {
     return (cards[at + 1] ?? cards[at - 1])?.id ?? "";
   };
 
-  // The card goes at once, before the hook takes the request away; the next one opens once its stamp is gone (current).
+  // The card goes at once, before the hook takes the request away; the next one opens once its stamp, if it has one
+  // (stampsCard), is gone (current).
   /**
    * @param {InboxCard} card
    * @param {InboxAnswer} answer
@@ -657,9 +658,9 @@ export const inbox = (cx) => {
     waiting: () => null,
   });
 
-  /** Whether a click on a card counts: the card open a moment, and one listed whole. @param {InboxCard} card */
   // Pinned again at the click: a card that moved since the last look (another session's card came or went above it) is
   // armed again, and this click does not count.
+  /** Whether a click on a card counts: the card open a moment (armed). @param {InboxCard} card */
   const clickCounts = (card) => {
     pin();
     return armed(opened, card.id, Date.now(), inboxShownAt());

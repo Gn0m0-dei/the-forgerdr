@@ -3,8 +3,8 @@
 // panel runs, or first the question it asks when there is no undo (roles/git-ask.js); a new branch or tag, a branch's
 // new name and origin's branch it follows ask their name there too. The rest happens here: showing the space of the
 // checkout that has a branch open, a new worktree on a branch, a worktree removed through the forge's own Remove worktree
-// dialog, a file in conflict opened in the IDE or an editor. A double click in the panel's column does what its checkout
-// item does (performGitAction). ↑ and ↓ move, Enter runs, Esc closes.
+// dialog, a file in conflict opened in the IDE or an editor. A double click in the panel's column or its graph does what
+// its checkout item does (performGitAction). ↑ and ↓ move, Enter runs, Esc closes.
 // biome-ignore lint/style/useNodejsImportProtocol: the herdr runtime names its module "crypto", not "node:crypto"
 import { randomUUID } from "crypto";
 import { h_flex, v_flex } from "gpui-base";
@@ -201,7 +201,6 @@ export const gitMenu = (cx) => {
   const handle = cx.focus_handle();
   handle.focus();
   let at = 0;
-  // Whether an item that works in the menu's own task is at it.
   // The item at work, by its place: its label says so until the menu closes (a worktree takes a while).
   /** @type {number | null} */
   let busy = null;

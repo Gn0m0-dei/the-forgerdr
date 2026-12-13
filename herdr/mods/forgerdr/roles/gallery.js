@@ -465,7 +465,7 @@ const FLOOR_STRIP = [
 // A card as narrow as the floor in a narrow window. Its title, too long for the room, is cut short and keeps at least
 // its narrowest width, so the status chip, the branch and the discuss pill go on to the next lines; the branch, longer
 // than a line, is cut short too. Every cell ran more than once, so each name is cut beside its whole count, and the
-// steps of those runs and the build's 30 tasks wrap.
+// steps of those runs and the build's tasks wrap.
 const NARROW_CARD_WIDTH = 360;
 
 /** @type {StripCell[]} */
