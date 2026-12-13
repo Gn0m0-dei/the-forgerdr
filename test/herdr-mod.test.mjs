@@ -7,6 +7,7 @@ import { readdirSync, readFileSync } from "node:fs";
 import { test } from "node:test";
 import {
   CARD_STATUS,
+  cellWords,
   FLOW_CELL,
   floorCounts,
   floorMood,
@@ -3338,6 +3339,16 @@ test("build tasks: the one at work, red or next, of how many", () => {
     false,
   );
   strictEqual(tasksOf(null, true), null);
+});
+
+test("a strip cell's words: its name, and how often it ran only past once", () => {
+  deepStrictEqual(cellWords(FLOW_CELL.spec, 0), { count: "", label: "SPEC" });
+  deepStrictEqual(cellWords(FLOW_CELL.build, 1), { count: "", label: "BUILD" });
+  deepStrictEqual(cellWords(FLOW_CELL.review, 3), {
+    count: "×3",
+    label: "REVIEW",
+  });
+  strictEqual(cellWords(FLOW_CELL.rootCause, 1).label, "ROOT CAUSE");
 });
 
 test("a dev server's port comes from its tab", () => {

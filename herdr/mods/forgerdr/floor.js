@@ -447,6 +447,20 @@ export const portOf = (tabs) => {
 /** A cell as its card names it: ROOT CAUSE. @param {FlowCell} cell */
 export const cellLabel = (cell) => cell.replaceAll("-", " ").toUpperCase();
 
+/** @typedef {{ label: string, count: string }} CellWords a strip cell's name and, apart, how often it ran */
+
+/**
+ * A strip cell's words: its name, and ×N only once it ran more than once, kept apart so a narrow cell cuts the name
+ * and still shows the count.
+ * @param {FlowCell} cell
+ * @param {number} runs
+ * @returns {CellWords}
+ */
+export const cellWords = (cell, runs) => ({
+  count: runs > 1 ? `×${runs}` : "",
+  label: cellLabel(cell),
+});
+
 /**
  * The cell a flow is on: the one running, else the last one that changed.
  * @param {FlowCells} cells
