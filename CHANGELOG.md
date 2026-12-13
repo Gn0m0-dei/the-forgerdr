@@ -10,10 +10,12 @@ All notable changes to this project are documented here. The format follows
 
 - After every Write, Edit or MultiEdit, the agent is told of each comment it just added that repeats the code below it or is commented-out code, and of a comment it left in place above code it changed, with the line and the comment, so it removes or updates it in the same edit. It only warns, never blocks. `hooks/comment-check.sh --all <file>...` lists the same candidates over whole files.
 - The herdr app's mod writes every error it catches to `~/.local/state/forgerdr/mod.log`, which keeps the last 500, besides the console nobody sees in the app, so a view that misbehaves, such as Changes stuck on `reading its changes…`, leaves a trace to read.
+- The IDE's ttt starts the language servers the IDE offers to install, once they are there: for TypeScript and JavaScript, Python, Go, Rust, Dockerfiles, and `.sh` and `.bash` files. forgerdr's own ttt profile, which the IDE runs ttt with instead of the person's own ttt settings, declared none. The IDE panel still offers to install a server that is missing; ttt does not tell of it as well.
 
 ### Changed
 
 - The comment rule is now one rule in the standards: comments only where they are needed, and always current. A comment says what the code cannot, never repeats it, is never commented-out code nor a second copy of something kept elsewhere, and is updated or removed in the same edit as the code it describes. Comments a tool reads, directives, license headers, a script's `Usage:` header and the `forge:` mark stay outside it. Both reviewers check it in the same words, and the reviewer no longer speaks of front-end code only.
+- The IDE's ttt shows a file's changes as one unified diff instead of side by side.
 
 ### Fixed
 

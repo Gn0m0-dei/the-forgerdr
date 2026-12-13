@@ -3,11 +3,63 @@
     "icons": "nerd-font"
   },
   "editor": {
+    "diffMode": "unified",
     "menuBar": false,
     "transparentBackground": true
   },
   "keyboard": {
     "modifierKey": "control"
+  },
+  "lsp": {
+    "notifyAvailability": false,
+    "notifyMissingServer": false,
+    "servers": {
+      "bash": {
+        "command": ["bash-language-server", "start"],
+        "languages": {
+          ".bash": "bash",
+          ".sh": "sh"
+        }
+      },
+      "dockerfile": {
+        "command": ["docker-langserver", "--stdio"],
+        "languages": {
+          ".dockerfile": "dockerfile"
+        }
+      },
+      "go": {
+        "command": ["gopls"],
+        "languages": {
+          ".go": "go"
+        }
+      },
+      "python": {
+        "command": ["pyright-langserver", "--stdio"],
+        "languages": {
+          ".py": "python",
+          ".pyi": "python"
+        }
+      },
+      "rust": {
+        "command": ["rust-analyzer"],
+        "languages": {
+          ".rs": "rust"
+        }
+      },
+      "typescript": {
+        "command": ["typescript-language-server", "--stdio"],
+        "languages": {
+          ".cjs": "javascript",
+          ".cts": "typescript",
+          ".js": "javascript",
+          ".jsx": "javascriptreact",
+          ".mjs": "javascript",
+          ".mts": "typescript",
+          ".ts": "typescript",
+          ".tsx": "typescriptreact"
+        }
+      }
+    }
   },
   "sidebar": {
     "panelOrder": [

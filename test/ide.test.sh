@@ -2,9 +2,10 @@
 # Smallest check that fails if the IDE panel's reach into processes and the disk breaks (bin/forge-ide.sh): the stable
 # name of a checkout's ttt, starting it in herdr-core with all it needs in its argv and only with forgerdr's profile,
 # finding it live, stopping it only when it surely holds no unsaved files, its state and orders, the language servers
-# a checkout lacks and the editors a file can be opened in, with ttt's version read as install.sh reads it. hc is a
-# fake (test/fakes.sh); ttt, the editors and the installers are fakes on a PATH of the test's own, beside the system
-# tools the script runs, so nothing of this machine is found.
+# a checkout lacks, which forgerdr's ttt profile starts, the profile's unified diffs, and the editors a file can be
+# opened in, with ttt's version read as install.sh reads it. hc is a fake (test/fakes.sh); ttt, the editors and the
+# installers are fakes on a PATH of the test's own, beside the system tools the script runs, so nothing of this machine
+# is found.
 # Run: bash test/ide.test.sh
 set -euo pipefail
 root="$(cd "$(dirname "$0")/.." && pwd)"
@@ -285,6 +286,45 @@ fake_server docker-langserver "echo 'Connection input stream is not set.' >&2; e
 expect "docker-langserver, which has no --version, is one when it is on PATH" 'Python Go Bash' \
   "$(servers_of "$others" | jq -r 'map(.language) | join(" ")')"
 rm "$bin/docker-langserver"
+
+shipped="$root/herdr/ttt/settings.json"
+expect "forgerdr's ttt profile shows diffs unified" unified "$(jq -r '.editor.diffMode' "$shipped")"
+# ttt tells of each server it lacks in a toast whose "Don't show again" rewrites the profile's settings.json, unless
+# lsp.notifyAvailability is false in 1.14, lsp.notifyMissingServer in 2.0 (where notifyAvailability gates the hint that
+# a server is available); 1.14 ignores notifyMissingServer.
+expect "and does not tell of the language servers it lacks: the IDE panel offers to install them" "false false" \
+  "$(jq -r '.lsp | "\(.notifyAvailability) \(.notifyMissingServer)"' "$shipped")"
+# ttt 1.14 matches a file to a server by the file's extension, lowercased, in the servers' languages, else by the
+# language name of the file's highlighter, lowercased, as a server's key.
+expect "the profile's languages are keyed as ttt matches a file: by its extension, lowercased" "" \
+  "$(jq -r '[.lsp.servers[]?.languages // {} | keys[] | select((startswith(".") and . == ascii_downcase) | not)]
+    | join(" ")' "$shipped")"
+expect "a Dockerfile, which has no extension, by its highlighter's language name: the dockerfile server" \
+  docker-langserver "$(jq -r '.lsp.servers.dockerfile.command[0] // "none"' "$shipped")"
+offered="$(sed -n "/^readonly SERVERS='/,/'\$/p" "$script" | sed "s/^readonly SERVERS='//" | cut -d'|' -f3)"
+expect "the servers forge-ide.sh offers are read from its SERVERS table" yes \
+  "$([ -n "$offered" ] && echo yes || echo no)"
+# The command each server of SERVERS runs as in ttt, pyright's as pyright-langserver: one added there fails until it
+# is spelled here and declared in the profile.
+argv_of() {
+  case "$1" in
+    typescript-language-server) echo '["typescript-language-server","--stdio"]' ;;
+    pyright) echo '["pyright-langserver","--stdio"]' ;;
+    gopls) echo '["gopls"]' ;;
+    rust-analyzer) echo '["rust-analyzer"]' ;;
+    docker-langserver) echo '["docker-langserver","--stdio"]' ;;
+    bash-language-server) echo '["bash-language-server","start"]' ;;
+    *) return 1 ;;
+  esac
+}
+undeclared=""
+for server in $offered; do
+  if ! argv="$(argv_of "$server")" \
+    || ! jq -e --argjson argv "$argv" 'any(.lsp.servers[]?.command; . == $argv)' "$shipped" >/dev/null; then
+    undeclared+="$server "
+  fi
+done
+expect "and each is started by the profile, with the command it runs as" "" "$undeclared"
 
 expect "no editor installed" '[]' "$(ide editors)"
 fake_program zed "$bin"
