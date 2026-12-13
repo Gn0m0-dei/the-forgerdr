@@ -9,6 +9,7 @@ import {
   anchorComments,
   capRows,
   diffRows,
+  FILE_STATUS,
   moreNote,
   parseDiff,
   plain,
@@ -764,7 +765,9 @@ export const panelRows = (view) => {
 };
 
 // What a row offers at its right end, in pixels: a comment's ✕, in its head; a checkout's two tools, − last, after a
-// little room; the buttons of the field a comment is written in (the ✕ that leaves it, Discard, Save), in its head.
+// little room; a file's IDE button, after its head's border and padding (kit/review.js fileHeader), centred in the head
+// under the room above it; the buttons of the field a comment is written in (the ✕ that leaves it, Discard, Save), in
+// its head. A head's tool is as tall as `tool`.
 // A row of the list takes one click, so what was pressed is told by where the press landed.
 export const ZONE = Object.freeze({
   cancel: 32,
@@ -773,9 +776,13 @@ export const ZONE = Object.freeze({
   discard: 84,
   editorHead: 46,
   editorPad: 8,
+  fileTop: 4,
   fold: 24,
   foldPad: 4,
+  ide: 36,
+  idePad: 13,
   save: 64,
+  tool: 20,
 });
 
 export const ROW_PART = Object.freeze({
@@ -783,11 +790,20 @@ export const ROW_PART = Object.freeze({
   close: "close",
   discard: "discard",
   fold: "fold",
+  ide: "ide",
   save: "save",
   unfold: "unfold",
 });
 
 /** @typedef {typeof ROW_PART[keyof typeof ROW_PART]} RowPart */
+
+/**
+ * Whether a file of a diff opens in the IDE, a text editor: a deleted one has nothing to open, a binary one no text, and
+ * a submodule's entry is no file.
+ * @param {DiffFile} file
+ */
+export const opensInIde = (file) =>
+  file.status !== FILE_STATUS.deleted && !file.binary && !file.gitlink;
 
 /**
  * The part of a row a press landed on.
@@ -807,6 +823,18 @@ export const rowPart = (row, fromEnd, down) => {
     const along = fromEnd - ZONE.foldPad;
     if (!row.open || along < 0 || along >= 2 * ZONE.fold) return ROW_PART.body;
     return along < ZONE.fold ? ROW_PART.fold : ROW_PART.unfold;
+  }
+  if (row.kind === "file") {
+    const along = fromEnd - ZONE.idePad;
+    const below =
+      down - (ZONE.fileTop + (row.height - ZONE.fileTop - ZONE.tool) / 2);
+    return opensInIde(row.file) &&
+      along >= 0 &&
+      along < ZONE.ide &&
+      below >= 0 &&
+      below < ZONE.tool
+      ? ROW_PART.ide
+      : ROW_PART.body;
   }
   if (row.kind === "writing") {
     const along = fromEnd - ZONE.editorPad;

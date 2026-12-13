@@ -7,8 +7,8 @@
 // talked over in that session.
 // The list is a virtual one: only the rows on screen are drawn, whatever the diff's length. Its rows take no handler
 // of their own (gpui-kit refuses them there), so one click handler for the list tells the row by its key, and what
-// was pressed in it (a comment's ✕, a checkout's tools, the buttons of the field a comment is written in, which is a
-// row too) by where the press landed (changes.js rowPart).
+// was pressed in it (a comment's ✕, a checkout's tools, a file's IDE button, the buttons of the field a comment is
+// written in, which is a row too) by where the press landed (changes.js rowPart).
 // The session bar's copy reads the forge (bridges/changes.js), so this copy shows what it published and reads the diffs
 // of the checkouts unfolded here.
 
@@ -34,6 +34,7 @@ import {
   readDiff,
 } from "../bridges/changes.js";
 import { readFolders, readSpacesGit } from "../bridges/git.js";
+import { openInIde } from "../bridges/ide.js";
 import {
   keepPanelMaximized,
   panelOnShow,
@@ -53,6 +54,7 @@ import {
   layoutRows,
   matchSessions,
   openAtFirst,
+  opensInIde,
   panelRows,
   pinnedHeads,
   ROW_HEIGHT,
@@ -71,6 +73,7 @@ import {
   ZONE,
 } from "../changes.js";
 import { counted } from "../format.js";
+import { IDE_LABEL, ideCheckoutAt, ideCheckouts } from "../ide.js";
 import { saveUnlessShift } from "../input.js";
 import { KEY_BUTTON, keyButton } from "../kit/buttons.js";
 import {
@@ -78,6 +81,7 @@ import {
   checkoutHead,
   draftComment,
   foldMark,
+  headTool,
   noteLine,
   repoHead,
   sessionChoice,
@@ -486,8 +490,19 @@ export const changes = (cx) => {
   };
 
   /**
-   * What a click on a row does: a repository, a checkout and a file fold; a line takes a comment; a comment's ✕
-   * discards it, and the rest of it opens its words to change them.
+   * Opens a file in the IDE, on its checkout; a submodule's on its superproject's, which the IDE edits it from.
+   * @param {string} top the file's checkout
+   * @param {string} path the file's, in it
+   */
+  const openFile = (top, path) =>
+    openInIde(
+      ideCheckoutAt(ideCheckouts(treeNow() ?? []), top) ?? top,
+      `${top}/${path}`,
+    );
+
+  /**
+   * What a click on a row does: a repository, a checkout and a file fold, and a file's IDE button opens it there; a
+   * line takes a comment; a comment's ✕ discards it, and the rest of it opens its words to change them.
    * @param {string} key the row's
    * @param {string} forge the shown forge's key
    * @param {Context} cx
@@ -509,8 +524,14 @@ export const changes = (cx) => {
       if (part === ROW_PART.body) foldCheckout(row.checkout.top, cx);
       else foldFiles(row.checkout.top, part === ROW_PART.fold, cx);
     } else if (row.kind === "file") {
-      folds = new Map([...folds, [fileKey(row.top, row.file.path), row.open]]);
-      redraw(cx);
+      if (part === ROW_PART.ide) openFile(row.top, row.file.path);
+      else {
+        folds = new Map([
+          ...folds,
+          [fileKey(row.top, row.file.path), row.open],
+        ]);
+        redraw(cx);
+      }
     } else if (row.kind === "line") {
       const spot = lineSpot(row.line);
       const checkout = checkoutsOf(treeNow() ?? []).find(
@@ -639,7 +660,7 @@ export const changes = (cx) => {
       return div()
         .w_full()
         .h(row.height)
-        .pt(4)
+        .pt(ZONE.fileTop)
         .cursor_pointer()
         .child(
           fileHeader({
@@ -650,7 +671,9 @@ export const changes = (cx) => {
             open: row.open,
             path: row.file.path,
             status: row.file.status,
-            viewed: div(),
+            viewed: opensInIde(row.file)
+              ? headTool(IDE_LABEL.panel, ZONE.ide).id(`changes-ide-${row.key}`)
+              : div(),
           }),
         );
     if (row.kind === "hunk")
@@ -815,7 +838,7 @@ export const changes = (cx) => {
         div()
           .w_full()
           .h(ROW_HEIGHT.file)
-          .pt(4)
+          .pt(ZONE.fileTop)
           .bg(k.bg1)
           .child(
             fileHeader({
@@ -826,7 +849,13 @@ export const changes = (cx) => {
               open: file.open,
               path: file.file.path,
               status: file.file.status,
-              viewed: div(),
+              viewed: opensInIde(file.file)
+                ? control(
+                    headTool(IDE_LABEL.panel, ZONE.ide),
+                    "changes-pinned-ide",
+                    () => openFile(file.top, file.file.path),
+                  )
+                : div(),
             }),
           ),
         "changes-pinned-file",

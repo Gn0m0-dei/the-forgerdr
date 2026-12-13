@@ -11,6 +11,7 @@ All notable changes to this project are documented here. The format follows
 - After every Write, Edit or MultiEdit, the agent is told of each comment it just added that repeats the code below it or is commented-out code, and of a comment it left in place above code it changed, with the line and the comment, so it removes or updates it in the same edit. It only warns, never blocks. `hooks/comment-check.sh --all <file>...` lists the same candidates over whole files.
 - The herdr app's mod writes every error it catches to `~/.local/state/forgerdr/mod.log`, which keeps the last 500, besides the console nobody sees in the app, so a view that misbehaves, such as Changes stuck on `reading its changes…`, leaves a trace to read.
 - The IDE's ttt starts the language servers the IDE offers to install, once they are there: for TypeScript and JavaScript, Python, Go, Rust, Dockerfiles, and `.sh` and `.bash` files. forgerdr's own ttt profile, which the IDE runs ttt with instead of the person's own ttt settings, declared none. The IDE panel still offers to install a server that is missing; ttt does not tell of it as well.
+- Each file's head in the Changes panel has an IDE button, its pinned head too, that opens the file in the IDE panel, in the checkout of the change; a file in a submodule opens in its superproject's checkout, which the IDE edits it from. A deleted, binary or submodule entry has none: there is no text file to open.
 
 ### Changed
 

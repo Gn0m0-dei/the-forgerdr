@@ -155,6 +155,7 @@ export const codeWindow = (code, shift) => {
  * @property {number} dels
  * @property {Hunk[]} hunks
  * @property {boolean} binary
+ * @property {boolean} gitlink a submodule's entry: what moved is the commit it points at, no file of the checkout
  */
 
 // How much of a diff the lists of Changes and of a commit in the Git panel draw: v_virtual_list takes no more than
@@ -255,17 +256,42 @@ const newFile = () => ({
   adds: 0,
   binary: false,
   dels: 0,
+  gitlink: false,
   hunks: [],
   oldPath: "",
   path: "",
   status: FILE_STATUS.modified,
 });
 
+// The mode git gives a submodule's entry, on its mode lines and at the end of its index line.
+const GITLINK_MODE = "160000";
+
 // What a line of a file's header says about it, by how the line starts.
 /** @type {readonly [string, (file: DiffFile, rest: string) => DiffFile][]} */
 const HEADER_LINES = Object.freeze([
-  ["new file mode", (file) => ({ ...file, status: FILE_STATUS.added })],
-  ["deleted file mode", (file) => ({ ...file, status: FILE_STATUS.deleted })],
+  [
+    "new file mode ",
+    (file, rest) => ({
+      ...file,
+      gitlink: rest === GITLINK_MODE,
+      status: FILE_STATUS.added,
+    }),
+  ],
+  [
+    "deleted file mode ",
+    (file, rest) => ({
+      ...file,
+      gitlink: rest === GITLINK_MODE,
+      status: FILE_STATUS.deleted,
+    }),
+  ],
+  [
+    "index ",
+    (file, rest) => ({
+      ...file,
+      gitlink: file.gitlink || rest.endsWith(` ${GITLINK_MODE}`),
+    }),
+  ],
   [
     "rename from ",
     (file, rest) => ({
