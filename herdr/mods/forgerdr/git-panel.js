@@ -460,9 +460,9 @@ export const ACTION = Object.freeze({
 /**
  * The fields each action carries, by its kind: an operation, what it asks first and the row its order changes; a name
  * to ask for an operation, of a subject (the commit a new branch or tag is made at, the branch renamed or given an
- * upstream) with the field filled in first, and the row its order marks (a new ref's source); the checkout whose space to show; the
- * worktree to remove, as the forge's Remove worktree does; the branch a worktree is made on; a file to open in the IDE
- * or in an editor.
+ * upstream) with the field filled in first, and the row its order marks (a new ref's source); the checkout whose space
+ * to show; the worktree to remove, as the forge's Remove worktree does; the branch a worktree is made on; a file to
+ * open in the IDE or in an editor.
  * @typedef {object} GitActionFields
  * @property {{ command: GitCommand, ask: Ask | null, on: GitSubject | null }} command
  * @property {{ editor: Editor, path: string }} editor
@@ -1008,12 +1008,13 @@ const localItems = (context) => {
 };
 
 /**
+ * A stash's Apply and Drop, by its place and the commit read there: every checkout and session shares the stack, which
+ * moves meanwhile.
  * @param {string} ref the stash's place
  * @param {string} sha the commit read there
  * @param {MenuContext} context
  * @returns {GitMenuItem[]}
  */
-// By its place and the commit read there: every checkout and session shares the stack, which moves meanwhile.
 const stashItems = (ref, sha, context) => [
   run(
     GIT_OP.stashApply,
@@ -1063,8 +1064,8 @@ export const checkoutItem = (target, context) => {
 
 // How a commit's row lays its chips out, in pixels: kit/git-panel.js draws them by these, and a double click tells which
 // one the pointer is on by them. The row's left padding and the gap between its pieces; a chip's border and padding,
-// on each side, the gap inside it, its name's glyphs (Maple Mono's advance is 0.6 em, at 10), the mark of a checkout
-// that has it open (one glyph), a golem's icon, a chip's most, and its name's size.
+// on each side, the gap inside it, its name's glyphs, the mark of a checkout that has it open (one glyph), a golem's
+// icon, a chip's most, and its name's size.
 // forge: the glyphs computed from the font's advance, not measured; measure the chips once the runtime can.
 const CHIP_TEXT = 10;
 export const CHIP_ROW = Object.freeze({

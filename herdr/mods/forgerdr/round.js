@@ -1,8 +1,9 @@
-// Review rounds (design 06): a round of an agent's work as bin/forge-round.sh keeps it, its unified diff read into files,
-// hunks and numbered lines, the human's comments put back on the lines they were made on (by the line's text, so a
-// comment follows its line when code moves above it, and is outdated once its line is gone), the rows the round's view
-// draws, and the feedback the agent gets: one prompt that quotes each comment's file, line and code.
-// Pure: Node tests it (test/herdr-review.test.mjs).
+// Review rounds (design 06): a round of an agent's work as bin/forge-round.sh keeps it, its unified diff read into
+// files, hunks and numbered lines, the human's comments put back on the lines they were made on (by the line's text, so
+// a comment follows its line when code moves above it, and is outdated once its line is gone), the rows the round's
+// view draws, and the feedback the agent gets: one prompt that quotes each comment's file, line and code. The Changes
+// panel and the Git panel's commit diff read and draw their diffs with it too: how a line's code scrolls sideways, and
+// how many rows a list takes. Pure: Node tests it (test/herdr-review.test.mjs).
 import { PROGRAM_KIND, programKind } from "./sessions.js";
 
 /** @typedef {import("herdr").PaneInfo} PaneInfo */
@@ -56,8 +57,8 @@ export const monoAdvance = (size) =>
   (size * MONO_UNITS.advance) / MONO_UNITS.em;
 
 // A diff line across, in layout pixels (kit/review.js diffLine): the room of each of its numbers, of its sign, and of
-// the + that writes a comment on it; then its code, a glyph's advance each (at 12). A line draws
-// so many characters from where it is scrolled, more than any view shows (8640 px: an ultrawide screen at a small zoom).
+// the + that writes a comment on it; then its code, a glyph's advance each. A line draws so many characters from where
+// it is scrolled, more than any view shows (8640 px: an ultrawide screen at a small zoom).
 // forge: computed from the font's advance, not measured; a tab, a wide character or an emoji counts as one glyph.
 export const CODE = Object.freeze({
   glyph: monoAdvance(CODE_TEXT),

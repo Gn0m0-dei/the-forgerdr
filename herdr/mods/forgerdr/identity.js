@@ -1,5 +1,5 @@
-// A forge's identity from its key, the same on every start and every machine. Pure: Node tests it
-// (test/herdr-mod.test.mjs).
+// A forge's identity from its key, the same on every start and every machine: its gnome's look and its brother's
+// name; and what the human chose over them, applied on top. Pure: Node tests it (test/herdr-mod.test.mjs).
 
 import { ACCESSORY, BEARD, EYES, HAT } from "./parts.js";
 

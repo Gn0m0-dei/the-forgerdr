@@ -1,7 +1,9 @@
 // The golem lanes (design 04): the golems the sessions of a space spawned, each with what it is doing now, how full its
 // context is, how long it has been at it and its status, the most urgent first. Two kinds: an agent in a herdr terminal
 // of its own, tied to the session that dispatched it (parentOf), and a subagent running inside a session, which Claude
-// Code reports as one of its terminal's records. Pure: Node tests it (test/herdr-mod.test.mjs).
+// Code reports as one of its terminal's records. And the sessions parked behind a view of their own (a review, a
+// security triage): the space they show in, their place among the forge's golems, and those whose view was closed.
+// Pure: Node tests it (test/herdr-mod.test.mjs).
 
 // A lane's golem: stone for an agent in a terminal of its own (a teammate), clay for a subagent inside its session.
 export const GOLEM_KIND = Object.freeze({ clay: "clay", stone: "stone" });
@@ -167,7 +169,7 @@ export const golemStatus = (terminal) =>
 
 /**
  * The session a terminal's golem belongs to: hc's parent, else the one that dispatched it (forge.parent, which
- * hooks/golem-state.sh sets from hooks/agent-dispatch.sh's FORGE_PARENT_TERMINAL); null for a session of its own.
+ * hooks/golem-state.sh sets from FORGE_PARENT_TERMINAL); null for a session of its own.
  * @param {LaneTerminal} terminal
  */
 export const parentOf = (terminal) =>

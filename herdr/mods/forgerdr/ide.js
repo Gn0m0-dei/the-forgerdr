@@ -17,8 +17,8 @@ export const IDE_NODE = Object.freeze({
   view: "ide-view",
 });
 
-// The words the panel shows in more than one place: its name (the session bar's switch, its header, its placeholder's
-// caption), what it says when the forge has no checkout, and its switch to the rendered markdown.
+// The words the panel shows: its name, what it says when the forge has no checkout, and its switch to the rendered
+// markdown.
 export const IDE_LABEL = Object.freeze({
   none: "No checkout to open",
   panel: "IDE",

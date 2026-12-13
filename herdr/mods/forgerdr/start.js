@@ -516,10 +516,10 @@ const promptLaunch = (prompt, mode, mod, args) => ({
 });
 
 /**
- * What starts the preview's rows: one session that works the changes and items (as /forgerdr:worktree or
- * /forgerdr:workitem would be typed), from the parent folder changes read from one were read from, and one prompt tab
- * that opens a review per pull request, as the review key does, each in a tab of its own with its view in the copy of
- * the mod given.
+ * What starts the preview's rows: a session that works the changes and items (as /forgerdr:worktree or
+ * /forgerdr:workitem would be typed), one per parent folder changes were read from, opened in it, and one for the
+ * rest; and one prompt tab that opens a review per pull request, as the review key does, each in a tab of its own with
+ * its view in the copy of the mod given.
  * @param {PreviewRow[]} rows
  * @param {Way} way
  * @param {string} prompt forge-prompt.sh, which runs the reviews and closes its tab
