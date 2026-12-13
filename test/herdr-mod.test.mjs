@@ -923,6 +923,20 @@ test("a window's history is the rise in use within each stretch of its period", 
   );
 });
 
+test("after an early reset a window's history rises again from the lower number", () => {
+  const day = 24 * 3600;
+  const resets = 1_000_000;
+  const start = resets - 7 * day;
+  const samples = [0, 60, 99, 12, 40, 70].map((used, index) => ({
+    at: start + index * day + 60,
+    seven_day: used,
+  }));
+  deepStrictEqual(
+    historyBars(samples, "seven_day", { resets_at: resets, used: 70 }),
+    [0, 60, 39, 0, 28, 30, 0],
+  );
+});
+
 test("a golem's crucible fills a level a quarter of its context, half on a clay one", () => {
   deepStrictEqual(
     [0, 1, 25, 26, 50, 75, 76, 100, 130].map((p) => fillLevel(p, 4)),

@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Smallest check that fails if forge-statusline.sh breaks: what it keeps of the subscription's windows (none sent,
-# one expired, history), the hand-on to the status line before it, and install and remove on a sandboxed Claude Code.
+# one expired, an early reset, history), the hand-on to the status line before it, and install and remove on a
+# sandboxed Claude Code.
 # Run: bash test/forge-statusline.test.sh
 set -euo pipefail
 bin="$(cd "$(dirname "$0")/.." && pwd)/bin/forge-statusline.sh"
@@ -20,10 +21,12 @@ expect() {
 
 now="$(date +%s)"
 later=$((now + 3600))
-payload() { # five-hour %, its reset, seven-day %, its reset
-  jq -cn --argjson f "$1" --argjson fr "$2" --argjson s "$3" --argjson sr "$4" \
-    '{session_id: "s1", rate_limits: {five_hour: {used_percentage: $f, resets_at: $fr}, seven_day: {used_percentage: $s, resets_at: $sr}}}'
+payload() { # five-hour %, its reset, seven-day %, its reset, the session (s1 when left out)
+  jq -cn --argjson f "$1" --argjson fr "$2" --argjson s "$3" --argjson sr "$4" --arg id "${5:-s1}" \
+    '{session_id: $id, rate_limits: {five_hour: {used_percentage: $f, resets_at: $fr}, seven_day: {used_percentage: $s, resets_at: $sr}}}'
 }
+week_used() { jq -r '.windows.seven_day.used' "$usage/claude.json"; }
+sessions_kept() { jq -r '.sessions | keys | join(" ")' "$usage/claude.json"; }
 
 # As the status line, with nothing to hand on to.
 out="$(payload 19 "$later" 27 "$later" | bash "$bin")"
@@ -38,8 +41,10 @@ expect "a JSON without windows leaves the last ones" "19" "$(jq -r '.windows.fiv
 jq -cn --argjson r "$later" '{rate_limits: {seven_day: {used_percentage: 30, resets_at: $r}}}' | bash "$bin" >/dev/null
 expect "a window a session leaves out stays" "19 30" \
   "$(jq -r '"\(.windows.five_hour.used) \(.windows.seven_day.used)"' "$usage/claude.json")"
-payload 12 "$later" 25 "$later" | bash "$bin" >/dev/null
-expect "an idle session's older numbers do not lower a window" "19 30" \
+expect "a JSON with no session keeps no session entry" "s1" "$(sessions_kept)"
+payload 12 "$later" 25 "$later" s2 | bash "$bin" >/dev/null
+payload 12 "$later" 25 "$later" s2 | bash "$bin" >/dev/null
+expect "an idle session's older numbers, first sent or repeated, do not lower a window" "19 30" \
   "$(jq -r '"\(.windows.five_hour.used) \(.windows.seven_day.used)"' "$usage/claude.json")"
 next=$((later + 5 * 3600))
 payload 3 "$next" 31 "$later" | bash "$bin" >/dev/null
@@ -54,6 +59,44 @@ expect "a sample within the minute is not kept" 1 "$(wc -l < "$usage/history.jso
 jq -c '.at -= 120' "$usage/history.jsonl" > "$sandbox/h" && mv "$sandbox/h" "$usage/history.jsonl"
 payload 41 "$later" 31 "$later" | bash "$bin" >/dev/null
 expect "a changed sample after a minute is kept" 2 "$(wc -l < "$usage/history.jsonl" | tr -d ' ')"
+
+# Anthropic resets the use early and keeps the weekly reset time: a session's number that changed is what it just heard.
+payload 41 "$later" 99 "$later" s2 | bash "$bin" >/dev/null
+payload 41 "$later" 99 "$later" | bash "$bin" >/dev/null
+payload 41 "$later" 12 "$later" | bash "$bin" >/dev/null
+expect "after an early reset with the same reset time, a session's fresh lower number is taken" 12 "$(week_used)"
+payload 41 "$later" 99 "$later" s2 | bash "$bin" >/dev/null
+expect "an idle session repeating its old number does not raise the window back" 12 "$(week_used)"
+payload 41 "$later" 20 "$later" | bash "$bin" >/dev/null
+expect "a session's higher fresh number raises the window" 20 "$(week_used)"
+payload 41 "$later" 21 $((later - 30)) | bash "$bin" >/dev/null
+expect "a fresh number whose reset comes a little earlier keeps the period's later reset" "21 $later" \
+  "$(jq -r '"\(.windows.seven_day.used) \(.windows.seven_day.resets_at)"' "$usage/claude.json")"
+payload 41 "$later" 99 "$later" s3 | bash "$bin" >/dev/null
+expect "a session's first number cannot be told fresh, so the highest use stays and an old one may raise the window" \
+  99 "$(week_used)"
+jq -cn --argjson r "$later" '{rate_limits: {seven_day: {used_percentage: 50, resets_at: $r}}}' | bash "$bin" >/dev/null
+expect "a JSON with no session keeps the highest use" 99 "$(week_used)"
+expect "and no session entry" "s1 s2 s3" "$(sessions_kept)"
+jq -cn --argjson r "$later" '{session_id: "s1", rate_limits: {five_hour: {used_percentage: 41, resets_at: $r}}}' |
+  bash "$bin" >/dev/null
+expect "a session that sends one window keeps what it sent of the other" 21 \
+  "$(jq -r '.sessions.s1.seven_day.used' "$usage/claude.json")"
+jq -c --argjson older $((later - 3000)) '.sessions.s1.seven_day.resets_at = $older' "$usage/claude.json" > "$sandbox/c" &&
+  mv "$sandbox/c" "$usage/claude.json"
+payload 41 "$later" 30 "$later" | bash "$bin" >/dev/null
+expect "a session's number from an older period tells nothing fresh, so the highest use stays" 99 "$(week_used)"
+jq -c --argjson past $((now - 10)) '.sessions.s3 |= map_values(.resets_at = $past) | .sessions.s2.five_hour.resets_at = $past' \
+  "$usage/claude.json" > "$sandbox/c" && mv "$sandbox/c" "$usage/claude.json"
+jq -cn --argjson r "$later" '{rate_limits: {seven_day: {used_percentage: 50, resets_at: $r}}}' | bash "$bin" >/dev/null
+expect "a session's entry goes once every window kept for it has reset" "s1 s2" "$(sessions_kept)"
+mkdir -p "$sandbox/before/forgerdr/usage"
+jq -cn --argjson at "$now" --argjson r "$later" '{at: $at, windows: {seven_day: {used: 50, resets_at: $r}}}' \
+  > "$sandbox/before/forgerdr/usage/claude.json"
+jq -cn --argjson r "$later" '{rate_limits: {seven_day: {used_percentage: 60, resets_at: $r}}}' |
+  XDG_STATE_HOME="$sandbox/before" bash "$bin" >/dev/null
+expect "a claude.json from before sessions were kept is merged into" "60 {}" \
+  "$(jq -r '"\(.windows.seven_day.used) \(.sessions)"' "$sandbox/before/forgerdr/usage/claude.json")"
 
 # The session's context, in a file of the herdr terminal it runs in.
 printf '{"session_id":"s9","context_window":{"used_percentage":61,"context_window_size":1000000}}' |

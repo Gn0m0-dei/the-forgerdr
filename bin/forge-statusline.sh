@@ -7,9 +7,12 @@
 #        forge-statusline.sh remove     puts the one before back
 #        forge-statusline.sh status     says whether it is installed, what it hands on to and what it last saw
 # Keeps: ${XDG_STATE_HOME:-~/.local/state}/forgerdr/usage/claude.json, the windows as every session tells them, as
-#        {"at": <epoch s>, "windows": {"five_hour": {"used": <%>, "resets_at": <epoch s>}, "seven_day": {...}}}
-#        (each window keeps its newest period and, within it, the highest use any session sent; a window goes once its
-#        reset passes; a JSON with no rate_limits, before a session's first answer, leaves the file as it was), and
+#        {"at": <epoch s>, "windows": {"five_hour": {"used": <%>, "resets_at": <epoch s>}, "seven_day": {...}},
+#        "sessions": {"<session id>": {"five_hour": {"used", "resets_at"}, "seven_day": {...}}}}
+#        (each window keeps its newest period and, within it, the highest use sent since a session's last fresh number,
+#        as record() tells; sessions keeps what each session sent last, until every window it sent has reset; a window
+#        goes once its reset passes; a JSON with no rate_limits, before a session's first answer, leaves the file as it
+#        was), and
 #        sessions/<terminal>.json, the context of the session in each herdr terminal: {"used": <%>, "size", "session", "at"},
 #        and history.jsonl beside it, one sample
 #        {"at", "five_hour", "seven_day"} a minute at most while the numbers change, the last 7 days.
@@ -57,10 +60,10 @@ remember_context() {
 
 # Keeps the windows the JSON tells of, and a sample of them in the history. Never fails the status line.
 record() {
-  local payload="$1" now windows last
+  local payload="$1" now last
   now="$(date +%s)"
   remember_context "$payload" "$now"
-  local sent known
+  local sent known session kept
   sent="$(jq -c --argjson now "$now" '
     if (.rate_limits | type) != "object" then empty else
       .rate_limits
@@ -69,25 +72,42 @@ record() {
       | map_values({used: .used_percentage, resets_at})
     end' <<<"$payload" 2>/dev/null)" || return 0
   [ -n "$sent" ] || return 0
+  session="$(jq -r '.session_id | strings' <<<"$payload" 2>/dev/null)"
   mkdir -p "$state" || return 0
-  known="$(jq -c '.windows // {}' "$state/claude.json" 2>/dev/null)"
-  [ -n "$known" ] || known="{}"
+  known="$(jq -c '{windows: (.windows // {}), sessions: (.sessions // {})}' "$state/claude.json" 2>/dev/null)"
+  [ -n "$known" ] || known='{"windows": {}, "sessions": {}}'
   # Every session sends what it last heard, so one that has not asked for a while sends old numbers, or a window less:
-  # a window keeps its newest period (the later reset) and, within a period, its highest use (use only grows in one);
-  # a window a session leaves out stays until its reset passes.
-  windows="$(jq -cn --argjson now "$now" --argjson known "$known" --argjson sent "$sent" '
+  # a window keeps its newest period (the later reset). Within a period, a session's number that differs from the one it
+  # sent before in that period is what it just heard, taken even when lower (Anthropic may reset the use early and keep
+  # the reset time); the one it sent before again changes nothing; a session's first number, or one with no session,
+  # cannot be told fresh from old, so the window keeps the highest use. A window a session leaves out stays until its
+  # reset passes.
+  kept="$(jq -cn --argjson now "$now" --argjson known "$known" --argjson sent "$sent" --arg session "$session" '
     def same($a; $b): (($a.resets_at - $b.resets_at) | fabs) < 120;
-    reduce ($sent | to_entries[]) as $w ($known;
-      .[$w.key] as $old
-      | .[$w.key] = (
-          if $old == null or ($w.value.resets_at > $old.resets_at and (same($w.value; $old) | not)) then $w.value
-          elif same($w.value; $old) then {used: ([$old.used, $w.value.used] | max), resets_at: ([$old.resets_at, $w.value.resets_at] | max)}
-          else $old end))
-    | with_entries(select((.value.resets_at // 0) > $now))')" || return 0
-  jq -cn --argjson at "$now" --argjson windows "$windows" '{at: $at, windows: $windows}' | write_whole "$state/claude.json"
+    def live: with_entries(select((.value.resets_at // 0) > $now));
+    def later($a; $b): [$a.resets_at, $b.resets_at] | max;
+    ($known.sessions[$session] // {}) as $before
+    | {
+        at: $now,
+        windows: (reduce ($sent | to_entries[]) as $w ($known.windows;
+          .[$w.key] as $old
+          | $before[$w.key] as $own
+          | .[$w.key] = (
+              if $old == null or ($w.value.resets_at > $old.resets_at and (same($w.value; $old) | not)) then $w.value
+              elif same($w.value; $old) | not then $old
+              elif $own == null or (same($own; $w.value) | not) then
+                {used: ([$old.used, $w.value.used] | max), resets_at: later($old; $w.value)}
+              elif $own.used != $w.value.used then {used: $w.value.used, resets_at: later($old; $w.value)}
+              else $old end))
+          | live),
+        sessions: ($known.sessions
+          | if $session == "" then . else .[$session] = $before + $sent end
+          | map_values(live) | with_entries(select(.value != {})))
+      }')" || return 0
+  printf '%s\n' "$kept" | write_whole "$state/claude.json"
 
   local sample history="$state/history.jsonl"
-  sample="$(jq -c --argjson at "$now" '{at: $at, five_hour: .five_hour.used, seven_day: .seven_day.used}' <<<"$windows")"
+  sample="$(jq -c --argjson at "$now" '{at: $at, five_hour: .windows.five_hour.used, seven_day: .windows.seven_day.used}' <<<"$kept")"
   last="$(tail -n 1 "$history" 2>/dev/null)"
   if [ -n "$last" ] && jq -e --argjson now "$now" --argjson sample "$sample" '
       ($now - .at) < 60 or (.five_hour == $sample.five_hour and .seven_day == $sample.seven_day and ($now - .at) < 600)

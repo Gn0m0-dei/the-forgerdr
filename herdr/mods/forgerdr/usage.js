@@ -123,7 +123,8 @@ export const SPAN = {
 /**
  * How much of a window each stretch of it used: its period cut into bars, each the rise in use within it. Only this
  * period's samples count; a stretch with no sample shows no rise. When the first sample came after the first stretch,
- * what was used before it is its starting point: nobody saw when it was spent, so no bar claims it.
+ * what was used before it is its starting point: nobody saw when it was spent, so no bar claims it. Within a period use
+ * only drops when Anthropic resets it early, so a sample lower than the one before it is where the use rises from again.
  * @param {UsageSample[]} samples oldest first
  * @param {WindowName} name
  * @param {UsageWindow} window
@@ -139,14 +140,16 @@ export const historyBars = (samples, name, window) => {
   const [first] = inPeriod;
   let before =
     first !== undefined && first.at >= start + width ? first[name] : 0;
+  const rises = inPeriod.map((sample) => {
+    const rise = Math.max(0, sample[name] - before);
+    before = sample[name];
+    return { at: sample.at, rise };
+  });
   return Array.from({ length: bars }, (_, index) => {
-    const end = start + (index + 1) * width;
-    const reached = inPeriod
-      .filter((sample) => sample.at < end)
-      .reduce((top, sample) => Math.max(top, sample[name]), before);
-    const rise = reached - before;
-    before = reached;
-    return rise;
+    const from = start + index * width;
+    return rises
+      .filter(({ at }) => at >= from && at < from + width)
+      .reduce((total, { rise }) => total + rise, 0);
   });
 };
 
