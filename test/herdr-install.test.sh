@@ -21,6 +21,7 @@ rm -f "$sandbox/src/mods/forgerdr/name.js" "$sandbox/src"/mods/forgerdr/*.d.ts
 install="$root/bin/forge-herdr-install.sh"
 app="$sandbox/app"
 manifest="$sandbox/state/forgerdr/herdr-installed.json"
+last="$sandbox/state/forgerdr/herdr-ttt-settings.json"
 profile="$HOME/.config/forgerdr/ttt"
 layout="$app/layouts/forgerdr.json"
 
@@ -48,6 +49,8 @@ expect "the ttt profile goes to a folder of forgerdr's own" "yes yes" \
   "$(exists "$profile/settings.json") $(exists "$profile/themes/forge-night.json")"
 expect "as shipped" yes "$(cmp -s "$sandbox/src/ttt/settings.json" "$profile/settings.json" && echo yes || echo no)"
 expect "recorded under ttt/" true "$(jq '.files | has("ttt/settings.json") and has("ttt/themes/forge-night.json")' "$manifest")"
+expect "with a copy of the settings beside the record, the base of a merge" yes \
+  "$(cmp -s "$sandbox/src/ttt/settings.json" "$last" && echo yes || echo no)"
 expect "the person's own ttt settings are not touched" no "$(exists "$HOME/.config/ttt")"
 expect "every file is recorded" "$(( $(cd "$app" && find layouts themes mods -type f | wc -l) + $(find "$profile" -type f | wc -l) ))" \
   "$(jq '.files | length' "$manifest")"
@@ -67,6 +70,7 @@ rewrite '.sidebar.width = 40' "$sandbox/src/ttt/settings.json"
 out="$(bash "$install")"
 expect "an untouched file is updated" 9 "$(jq .gap "$app/layouts/forgerdr.json")"
 expect "the profile's untouched settings too" 40 "$(jq .sidebar.width "$profile/settings.json")"
+expect "and recorded" "$(sha_of "$sandbox/src/ttt/settings.json")" "$(jq -r '.files["ttt/settings.json"]' "$manifest")"
 expect "a file the user changed is kept" "#000000" "$(jq -r .background "$app/themes/forge-night.json")"
 expect "and named" yes "$(contains "$out" "$kept_line: themes/forge-night.json")"
 expect "a file no longer shipped is removed" no "$(exists "$app/mods/forgerdr/fonts/Silkscreen-Bold.ttf")"
@@ -75,12 +79,61 @@ bash "$install" --force >/dev/null
 expect "--force replaces it" "#ffffff" "$(jq -r .colors.accent "$app/themes/forge-night.json")"
 expect "keeping a copy beside it" 1 "$(find "$app/themes" -name 'forge-night.json.forgerdr-*' | wc -l | tr -d ' ')"
 
-# The profile's settings changed by hand are the person's.
-rewrite '.theme = "monokai"' "$profile/settings.json"
-rewrite '.sidebar.width = 41' "$sandbox/src/ttt/settings.json"
+# The profile's settings the person changed, by hand or through ttt, which writes all of its settings into them on every
+# save, its defaults too, are merged three ways against a copy of the last shipped ones: a value the person changed stays,
+# one they left as shipped follows forgerdr, a new one arrives. Objects merge deep; an array is one value. Never replaced,
+# not even by --force; settings that are not a JSON object are left as they are.
+theirs() { jq -r '"\(.theme) \(.sidebar.width) \(.sidebar.tabStyle) \(.sidebar.panelOrder | join(","))"' "$profile/settings.json"; }
+as_last() { cmp -s "$sandbox/src/ttt/settings.json" "$last" && echo yes || echo no; }
+rewrite '.theme = "monokai" | .sidebar.tabStyle = "none" | .sidebar.panelOrder = ["explorer"]' "$profile/settings.json"
+rewrite '.sidebar.width = 41 | .sidebar.tabStyle = "text" | .editor.wordWrap = true' "$sandbox/src/ttt/settings.json"
 out="$(bash "$install")"
-expect "the profile's settings changed by hand are kept" monokai "$(jq -r .theme "$profile/settings.json")"
-expect "and named" yes "$(contains "$out" "$kept_line: ttt/settings.json")"
+expect "the person's values stay, theirs where forgerdr changed them too, and one they left follows forgerdr" \
+  "monokai 41 none explorer" "$(theirs)"
+expect "a new one arrives, inside an object too" "true unified" \
+  "$(jq -r '"\(.editor.wordWrap) \(.editor.diffMode)"' "$profile/settings.json")"
+expect "the copy is the new shipped one, and the settings are not named" "yes no" "$(as_last) $(contains "$out" "ttt/settings.json")"
+out="$(bash "$install")"
+expect "run again, the merged settings change nothing" "0 file(s) changed monokai 41 none explorer" \
+  "$(grep -o '[0-9]* file(s) changed' <<< "$out") $(theirs)"
+rewrite '.editor.lineNumbers = "relative"' "$sandbox/src/ttt/settings.json"
+bash "$install" >/dev/null
+expect "a later version merges again" "monokai 41 none explorer relative" "$(theirs) $(jq -r .editor.lineNumbers "$profile/settings.json")"
+# An object the new version drops or turns into a value goes with it where the person left it as shipped, with nothing
+# emptied left behind; changed, it keeps what is theirs. An empty object of their own stays.
+rewrite '.lsp.servers.rust.command = ["my-rust-analyzer"] | .appearance.icons = "none" | .debug.adapters = {}' "$profile/settings.json"
+rewrite 'del(.lsp.servers.go, .lsp.servers.rust) | .keyboard = "control" | .appearance = "plain"' "$sandbox/src/ttt/settings.json"
+bash "$install" >/dev/null
+expect "an object the new version drops, left as shipped, is gone" false "$(jq '.lsp.servers | has("go")' "$profile/settings.json")"
+expect "one it turns into a value gets the value" control "$(jq -r .keyboard "$profile/settings.json")"
+expect "changed by the person, they keep theirs" '{"command":["my-rust-analyzer"]} {"icons":"none"}' \
+  "$(jq -c '.lsp.servers.rust, .appearance' "$profile/settings.json" | paste -sd ' ' -)"
+expect "and an empty object of their own stays" '{}' "$(jq -c .debug.adapters "$profile/settings.json")"
+rewrite '.sidebar.width = 42 | .editor.cursorStyle = "bar"' "$sandbox/src/ttt/settings.json"
+out="$(bash "$install" --force)"
+expect "--force merges them too" "monokai 42 none explorer bar" "$(theirs) $(jq -r .editor.cursorStyle "$profile/settings.json")"
+expect "keeping no copy, naming nothing" "0 no" \
+  "$(find "$profile" -name 'settings.json.forgerdr-*' | wc -l | tr -d ' ') $(contains "$out" "ttt/settings.json")"
+# With no copy of the last shipped settings (the first run after a version that kept none, or the copy lost), every value
+# in the file stays.
+rm -f "$last"
+rewrite '.sidebar.width = 43 | .editor.softTabs = true' "$sandbox/src/ttt/settings.json"
+bash "$install" >/dev/null
+expect "without the copy, the file's values all stay and a new one arrives" "monokai 42 none explorer true" \
+  "$(theirs) $(jq -r .editor.softTabs "$profile/settings.json")"
+expect "and the copy is kept again" yes "$(as_last)"
+for broken in '{ "theme": "monokai", }' '[]'; do
+  printf '%s\n' "$broken" > "$profile/settings.json"
+  cp "$profile/settings.json" "$sandbox/broken.json"
+  out="$(bash "$install" --force)"
+  expect "settings that are not a JSON object ($broken) are left as they are, --force or not" yes \
+    "$(cmp -s "$sandbox/broken.json" "$profile/settings.json" && echo yes || echo no)"
+  expect "and named, with what to do" yes \
+    "$(contains "$out" "not a JSON object, so kept as it is: $profile/settings.json (fix it, or delete it")"
+done
+rm "$profile/settings.json"
+bash "$install" >/dev/null
+expect "deleted, they come back as shipped" yes "$(cmp -s "$sandbox/src/ttt/settings.json" "$profile/settings.json" && echo yes || echo no)"
 
 # The IDE panel rewrites the layout when it shows another terminal in its ide-term block: in another formatting and
 # key order, with only that block's content changed. That is no change by hand.
@@ -144,6 +197,7 @@ expect "one with the same content is taken over" yes "$([ -n "$(jq -r '.files["t
 printf 'changed\n' >> "$app/mods/forgerdr/main.js"
 printf '// types\n' > "$app/mods/forgerdr/gpui-kit.d.ts"
 printf '{}\n' > "$profile/state.json"
+rewrite '.theme = "monokai"' "$profile/settings.json"
 fakes_reset
 printf '{"layout":"forgerdr"}\n' > "$FAKE_DIR/status.json"
 out="$(bash "$install" --remove)"
@@ -154,8 +208,11 @@ expect "and a file the user changed" yes "$(exists "$app/mods/forgerdr/main.js")
 expect "saying so" yes "$(contains "$out" "$kept_line: mods/forgerdr/main.js")"
 expect "the type files the app wrote go with the mod" no "$(exists "$app/mods/forgerdr/gpui-kit.d.ts")"
 expect "with its record gone" no "$(exists "$manifest")"
-expect "removing takes the ttt profile's files" "no no" "$(exists "$profile/settings.json") $(exists "$profile/themes")"
+expect "and the copy of the last shipped settings" no "$(exists "$last")"
+expect "removing takes the ttt profile's files" no "$(exists "$profile/themes")"
 expect "and leaves the state ttt keeps beside them" yes "$(exists "$profile/state.json")"
+expect "and its settings the person changed, saying so" "monokai yes" \
+  "$(jq -r .theme "$profile/settings.json") $(contains "$out" "$kept_line: ttt/settings.json")"
 rm -rf "$app" "$profile"
 
 # --dev: a copy of this checkout's mod beside it, as forgerdr-dev.
@@ -174,6 +231,7 @@ expect "the app's own mods keep their names" "workspace-chrome" \
   "$(jq -r '.. | objects | select(.id? == "sidebar-footer") | .content.mod' "$app/layouts/forgerdr-dev.json")"
 expect "with the shared theme and picture" "yes yes" "$(exists "$app/themes/forge-night.json") $(exists "$app/layouts/forgerdr.svg")"
 expect "and the shared ttt profile" "yes yes" "$(exists "$profile/settings.json") $(exists "$profile/themes/forge-night.json")"
+expect "whose settings it keeps a copy of too" yes "$(exists "$last")"
 expect "and the dev layout shown with --switch" yes "$(called herdr-app "do" layout.switch --name forgerdr-dev)"
 expect "the stable mod is not installed by --dev" no "$(exists "$app/mods/forgerdr")"
 

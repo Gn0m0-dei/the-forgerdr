@@ -4,9 +4,13 @@
 # ttt profile the IDE panel runs ttt with (herdr/ttt) into a folder of forgerdr's own, its TTT_CONFIG_DIR
 # (${XDG_CONFIG_HOME:-~/.config}/forgerdr/ttt); the person's own ~/.config/ttt is never touched. A file it installed
 # and nobody changed since is updated; one changed by hand, or there before with other content, is left as it is and
-# named, unless --force, which keeps a copy beside it first. The IDE panel writing the layout again (in its own
-# formatting, with the terminal its ide-term block shows) is no change by hand. A file a newer version no longer ships
-# is removed when unchanged. The app's own layouts, mods and keys.json are never touched.
+# named, unless --force, which keeps a copy beside it first. The profile's settings.json is the person's too, changed by
+# hand or by ttt, which writes all of its settings into it on every save: changed, it is merged with the new version
+# three ways, against a copy of the last one shipped kept beside the record, with --force as well: a value the person
+# changed stays, one they left as shipped follows forgerdr, a new one arrives; one that is not a JSON object is left as
+# it is and named. The IDE panel writing the layout again (in its own formatting, with the terminal its ide-term block
+# shows) is no change by hand. A file a newer version no longer ships is removed when unchanged. The app's own layouts,
+# mods and keys.json are never touched.
 # --dev installs this checkout beside it as forgerdr-dev: a copy of the mod under that name and a layout whose forgerdr
 # blocks use it. --watch keeps that copy in step with the checkout until Ctrl-C, so the app reloads the mod as it is
 # edited (the app does not see edits through a link). ctrl-shift-l switches layouts; ctrl-alt-shift-escape always goes
@@ -26,6 +30,7 @@ set -euo pipefail
 
 readonly MOD=forgerdr
 readonly DEV_MOD=forgerdr-dev
+readonly TTT_SETTINGS=ttt/settings.json
 # The layout block whose content (the terminal it shows) the IDE panel rewrites at run time.
 readonly IDE_BLOCK=ide-term
 # The stack ide-term sits in, first.
@@ -44,7 +49,7 @@ while [ $# -gt 0 ]; do
     --force) force=1; shift ;;
     --switch) switch=1; shift ;;
     --sounds) sounds=1; shift ;;
-    -h|--help) sed -n '2,20p' "$0"; exit 0 ;;
+    -h|--help) sed -n '2,24p' "$0"; exit 0 ;;
     *) forge_die "unknown option $1" ;;
   esac
 done
@@ -60,9 +65,13 @@ profile="$(forge_ttt_profile)"
 # What the stable install put in place, "key -> digest", to tell its files from changed ones: a path relative to the
 # app's home, or ttt/<path relative to the profile>.
 manifest="${XDG_STATE_HOME:-$HOME/.local/state}/forgerdr/herdr-installed.json"
+# The profile's settings as last shipped, beside the record: what tells the values the person changed from the rest.
+last_settings="${manifest%/*}/herdr-ttt-settings.json"
 # Seconds between two looks at the checkout under --watch.
 watch_pause="${FORGE_WATCH_PAUSE:-1}"
 kept=()
+# The profile's settings.json, when it is not a JSON object to merge into.
+unmerged=""
 changed=0
 
 sha() {
@@ -124,6 +133,43 @@ forget() {
   forge_json_update "$manifest" --arg rel "$1" 'del(.files[$rel])'
 }
 
+# Records a file as placed; for the ttt settings, also keeps the copy shipped beside the record, the next merge's base.
+placed() {
+  record "$1" "$2"
+  [ "$1" != "$TTT_SETTINGS" ] || cp "$3" "$last_settings"
+}
+
+# Merges a new version of the ttt settings into the person's three ways: their values that still equal the last shipped
+# copy (a value that is not an object, an array being one) are dropped, with every object that leaves empty, then the
+# new version goes under the rest (jq's *: objects merge deep, their other values win). With no copy, every value of
+# theirs stays. Writes the file only when that changes it.
+# forge: a key forgerdr starts to ship that ttt already wrote with its own default cannot be told from the person's
+# choice, so the file's value stays. ttt prints no defaults (1.14.0 has no flag for it); its repository keeps them in
+# config/settings.json and internal/config/settings.go, which would tell them apart for the version installed. A shipped
+# key the person deletes comes back on every update: ttt drops the keys it does not know when it saves, so an absence
+# is no choice.
+merge_settings() {
+  local from="$1" to="$2" new="$3" last=/dev/null merge
+  if ! jq -e 'type == "object"' "$to" >/dev/null 2>&1; then
+    unmerged="$to"
+    return 0
+  fi
+  [ ! -f "$last_settings" ] || last="$last_settings"
+  # shellcheck disable=SC2016 # jq filters
+  merge='def leaves: if type == "object" then to_entries[] as $entry | $entry.value | leaves | [$entry.key] + . else [] end;
+    def drop($path): delpaths([$path])
+      | if ($path | length) > 1 and getpath($path[:-1]) == {} then drop($path[:-1]) else . end;
+    def theirs: reduce leaves as $path (.;
+      if getpath($path) == ($last[0] | try getpath($path) catch null) then drop($path) else . end);
+    def merged: $shipped[0] * (if $last == [] then . else theirs end);'
+  if ! jq -e --slurpfile shipped "$from" --slurpfile last "$last" "$merge merged == ." "$to" >/dev/null; then
+    forge_json_update "$to" --slurpfile shipped "$from" --slurpfile last "$last" "$merge merged"
+    changed=$((changed + 1))
+  fi
+  # The shipped file's digest, never the merged one's: it never reads as untouched, so every version merges again.
+  placed "$TTT_SETTINGS" "$new" "$from"
+}
+
 # Puts one file where its manifest key says, as the rules above say.
 place() {
   local from="$1" rel="$2" to new
@@ -131,10 +177,14 @@ place() {
   new="$(digest "$rel" "$from")"
   if [ -e "$to" ]; then
     if [ "$(digest "$rel" "$to")" = "$new" ]; then
-      record "$rel" "$new"
+      placed "$rel" "$new" "$from"
       return 0
     fi
     if ! untouched "$rel" "$to" "$(recorded "$rel")"; then
+      if [ "$rel" = "$TTT_SETTINGS" ]; then
+        merge_settings "$from" "$to" "$new"
+        return 0
+      fi
       if [ "$force" = 0 ]; then
         kept+=("$rel")
         return 0
@@ -145,7 +195,7 @@ place() {
   mkdir -p "$(dirname "$to")"
   cp "$from" "$to.forgerdr-tmp"
   mv "$to.forgerdr-tmp" "$to"
-  record "$rel" "$new"
+  placed "$rel" "$new" "$from"
   changed=$((changed + 1))
 }
 
@@ -250,6 +300,8 @@ report() {
     printf '  kept as it is (changed by hand, or not installed by forgerdr): %s\n' "$rel"
   done
   [ ${#kept[@]} -eq 0 ] || [ "$remove" = 1 ] || printf '  --force replaces them, keeping a copy beside each\n'
+  [ -z "$unmerged" ] ||
+    printf '  not a JSON object, so kept as it is: %s (fix it, or delete it to get forgerdr'\''s, then run this again)\n' "$unmerged"
 }
 
 # Brings the dev copy of the mod in step with the checkout: the files that changed or are new, the ones gone, and
@@ -307,6 +359,7 @@ if [ "$remove" = 1 ]; then
     done < <(jq -r '.files | keys[]' "$manifest")
     rm -f "$manifest"
   fi
+  rm -f "$last_settings"
   clear_mod_folder "$home/mods/$MOD"
   [ ! -d "$profile" ] || find "$profile" -depth -type d -empty -delete
   drop_sounds "$MOD"
