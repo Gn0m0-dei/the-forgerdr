@@ -295,8 +295,8 @@ export const stampBlockers = (drafts) =>
 /**
  * Whether a comment gate was asked for the drafts the review holds (none, when the human dropped them all): by the
  * session that asked for the picks, nothing published yet, after they were drafted and, once stamped, before the stamp
- * (its answer failed and is given again). A gate asked for anything else (another session resumed in the terminal, a comment on a work
- * item) is never answered from the view; with no session known, none is.
+ * (its answer failed and is given again). A gate asked for anything else (another session resumed in the terminal, a
+ * comment on a work item) is never answered from the view; with no session known, none is.
  * @param {InboxRequest} request
  * @param {Pick<Review, "drafts" | "drafted" | "stamped" | "results" | "session"> | null} review
  * @param {string} seen the session the view saw ask for the picks, when the review does not keep it

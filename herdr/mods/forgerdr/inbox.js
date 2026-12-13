@@ -252,12 +252,6 @@ export const countsOf = (cards) => ({
 /** @param {unknown} value */
 const textOf = (value) => (typeof value === "string" ? value : "");
 
-/**
- * The fields of a tool's input the lines above them do not show, whole, so an allow never applies one unseen: a text
- * under its name, anything else as JSON after it.
- * @param {Record<string, unknown>} input
- * @param {readonly string[]} shown
- */
 // Characters a text can hide behind, which a card spells out (\u{202E}) instead of drawing: zero-width and joiners, bidi
 // controls, soft hyphens, fillers, variation selectors, line and paragraph separators, the byte order mark, tag
 // characters, and control characters but a tab and a new line.
@@ -276,6 +270,12 @@ export const visible = (text) =>
       `\\u{${(hidden.codePointAt(0) ?? 0).toString(16).toUpperCase()}}`,
   );
 
+/**
+ * The fields of a tool's input the lines above them do not show, whole, so an allow never applies one unseen: a text
+ * under its name, anything else as JSON after it.
+ * @param {Record<string, unknown>} input
+ * @param {readonly string[]} shown
+ */
 const fieldsOf = (input, shown) =>
   Object.entries(input)
     .filter(([key]) => !shown.includes(key))

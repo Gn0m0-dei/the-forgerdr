@@ -608,7 +608,6 @@ export const statusOf = (flow, terminal, request, agentWaits = false) => {
       state: () => ({ kind: CARD_STATUS.ended, label: STATUS_LABEL.ended }),
     },
   ];
-  // Otherwise the session forges its item, at work or between two steps of it.
   return (
     rules.find((rule) => rule.holds)?.state() ?? {
       kind: CARD_STATUS.forging,

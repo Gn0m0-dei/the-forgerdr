@@ -1,6 +1,6 @@
 // What the usage bar shows of the subscription's windows that the status line kept (bin/forge-statusline.sh): the
-// windows still running, how long until each resets, the band of heat each is in and the warnings each still owes.
-// Pure: Node tests it (test/herdr-mod.test.mjs).
+// windows still running, how long until each resets, the band of heat each is in, the warnings each still owes and its
+// history bar by bar; and how full a session's context shows. Pure: Node tests it (test/herdr-mod.test.mjs).
 
 /**
  * @typedef {object} UsageWindow
@@ -21,7 +21,7 @@ export const WINDOW = Object.freeze({
 
 /** @typedef {typeof WINDOW[keyof typeof WINDOW]} WindowName */
 
-// From 80 % the gnome warns, from 95 % it warns again.
+// The share of a window used, in percent, from which the gnome warns, and from which it warns again.
 export const THRESHOLD = Object.freeze({ danger: 95, warn: 80 });
 
 export const BAND = Object.freeze({
@@ -153,7 +153,8 @@ export const historyBars = (samples, name, window) => {
   });
 };
 
-// A session's context: from 80 % its crucible burns white hot, from 90 % it blinks, close to compacting.
+// A session's context used, in percent, from which its crucible burns white hot, and from which it blinks, close to
+// compacting.
 export const CONTEXT = Object.freeze({ blink: 90, hot: 80 });
 
 /**

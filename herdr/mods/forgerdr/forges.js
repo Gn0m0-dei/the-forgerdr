@@ -1,4 +1,6 @@
-// What a forge's golems do, from its agents' statuses: the gnome's mood and the badge on its tab. Pure: Node tests it
+// The forges: the app's spaces grouped one per repository, or under the parent folder of repositories open on them, as
+// the sidebar's tree shows them, the keys their look is kept by and the moves that reorder them; and what a forge's
+// golems do, from its agents' statuses: the gnome's mood and the badge on its tab. Pure: Node tests it
 // (test/herdr-mod.test.mjs).
 
 /** @typedef {import("herdr").Status} Status */
@@ -281,9 +283,9 @@ export const mainCheckoutOf = (forge, shown, git) => {
 
 /**
  * What a forge's gnome, its brother and what the human chose for them are kept by, the same whichever of its spaces is
- * open: its repository; outside git, its one space (the folder the
- * app gives a space is where its new terminals start, not where it is).
- * A parent folder of repositories keeps the look its space had before forgerdr grouped them under it: its space's.
+ * open: its repository; outside git, its one space (the folder the app gives a space is where its new terminals start,
+ * not where it is). A parent folder of repositories keeps the look its space had before forgerdr grouped them under
+ * it: its space's.
  * @param {{ key: string, main: { id: string } }} forge
  */
 export const lookKeyOf = ({ key, main }) => {
