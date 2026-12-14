@@ -153,6 +153,28 @@ export const lanesSpacesOf = (spaces, git, folders) => {
     : [shown.id];
 };
 
+/** @param {string} path */
+const bare = (path) => path.replace(/\/+$/, "") || "/";
+
+/**
+ * The space of this machine already open at a folder, by its checkout's, its own or its first terminal's: the one a new
+ * forge on that folder shows instead of opening another there. Null when none is.
+ * @param {string} folder
+ * @param {SpaceInfo[]} spaces
+ * @param {Record<string, PlaceGit | null>} git by space id
+ * @param {Record<string, Folder>} folders by space id
+ * @param {(space: SpaceInfo) => string} place where a space is now (bridges/places.js)
+ * @returns {SpaceInfo | null}
+ */
+export const spaceAt = (folder, spaces, git, folders, place) =>
+  spaces.find(
+    (space) =>
+      space.machine === null &&
+      [git[space.id]?.top, folders[space.id]?.root, place(space)].some(
+        (at) => at !== undefined && bare(at) === bare(folder),
+      ),
+  ) ?? null;
+
 /**
  * What each space is called where golems of several are listed together: its repository's name, a submodule's being its
  * superproject's; outside git, the space's own (a parent folder's).

@@ -10,12 +10,21 @@
 // beside it. The bar, always shown, also sounds the crack of a golem an API error breaks (bridges/sounds.js).
 import { h_flex, ScrollHandle } from "gpui-base";
 import { div } from "gpui-kit";
-import { checking, keys, nextCommand, panes, run, spaces } from "herdr";
+import {
+  checking,
+  keys,
+  nextCommand,
+  panes,
+  pickFolder,
+  run,
+  spaces,
+} from "herdr";
 import { followFlows } from "../bridges/flows.js";
 import { readFolders, readSpacesGit } from "../bridges/git.js";
 import { readGnomes } from "../bridges/gnomes.js";
 import { followInbox, inboxOpen, toggleInbox } from "../bridges/inbox.js";
 import { toggleLanes } from "../bridges/lanes.js";
+import { logError } from "../bridges/log.js";
 import { toggleMotion } from "../bridges/motion.js";
 import { readNames } from "../bridges/names.js";
 import { placeOf } from "../bridges/places.js";
@@ -29,6 +38,7 @@ import {
   groupForges,
   lookKeyOf,
   newlyCracked,
+  spaceAt,
 } from "../forges.js";
 import { keyLabel } from "../format.js";
 import { gnomeLookOf, nameOf } from "../identity.js";
@@ -67,6 +77,23 @@ import { openStart } from "./start.js";
 const WINDOW_BUTTONS = 84;
 
 const ADD_TAB = "forge-add";
+
+// The + asks for a folder, as the empty work area does, and shows the space already open there rather than open another.
+const lightForge = () =>
+  void pickFolder({ prompt: "Light a forge" })
+    .then((folder) => {
+      if (folder === null) return;
+      const open = spaceAt(
+        folder,
+        spaces(),
+        readSpacesGit(),
+        readFolders(),
+        placeOf,
+      );
+      if (open === null) run("space.new", { folder, machine: "" });
+      else run("space.select", { id: open.id });
+    })
+    .catch((error) => logError("topbar: a forge could not be lit", error));
 
 // The room above the bar's buttons, which the open inbox's button keeps as it runs down into its drawer.
 const BUTTON_TOP = 4;
@@ -430,7 +457,7 @@ export const topbar = (cx) => {
               ),
             )
             .child(
-              control(addTab(), ADD_TAB, () => run("space.new")).on_size_change(
+              control(addTab(), ADD_TAB, lightForge).on_size_change(
                 (size, cx) => measure(ADD_TAB, size.width, cx),
               ),
             ),
