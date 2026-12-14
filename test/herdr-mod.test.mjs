@@ -34,6 +34,7 @@ import {
   mainCheckoutOf,
   newlyCracked,
   placeNamesOf,
+  spaceAt,
 } from "../herdr/mods/forgerdr/forges.js";
 import {
   keyCaps,
@@ -389,6 +390,29 @@ test("a parent folder and the spaces of its repositories make one forge, the fol
       ["space:notes", ["notes"]],
     ],
   );
+});
+
+test("the folder picked for a new forge finds the space open there, by its checkout, folder or terminal, on this machine", () => {
+  const { folders, git, spaces } = manyRepos();
+  const here = spaces.map((space) => ({ ...space, machine: null }));
+  const place = (space) => (space.id === "notes" ? "/w/notes/" : "/elsewhere");
+  const at = (folder, list = here) =>
+    spaceAt(folder, list, git, folders, place)?.id ?? null;
+  deepStrictEqual(
+    [
+      at("/w/shop/api"),
+      at("/trees/api/login/"),
+      at("/w/shop"),
+      at("/w/notes"),
+      at("/w/shop/web"),
+      at("/w"),
+    ],
+    ["api", "login", "shop", "notes", null, null],
+  );
+  const remote = here.map((space) =>
+    space.id === "api" ? { ...space, machine: "build-box" } : space,
+  );
+  strictEqual(at("/w/shop/api", remote), null);
 });
 
 test("a forge's tree: the folder, each repository with its checkouts, a submodule under its checkout", () => {
