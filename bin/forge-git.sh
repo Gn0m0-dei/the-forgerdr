@@ -27,6 +27,7 @@
 #                              push-force <branch> | delete <branch> [<worktree>] |
 #                              delete-force <branch> [<worktree>] | delete-remote <branch> |
 #                              clean <branch>... (each held by the base, on origin else local, checked before any goes) |
+#                              delete-branches <ref> <sha>... | push-branches <branch>... | pull-branches <branch>... |
 #                              cherry-pick <commit> | revert <commit> | reset <soft|mixed|hard> <commit> |
 #                              stash-apply <stash> <sha> | stash-drop <stash> <sha> (refused when the stash at that
 #                              place is no longer the commit read: every checkout and session shares the stack) |
@@ -38,6 +39,15 @@
 #                            checkout acted in is in the middle of an operation or would lose local changes, and delete
 #                            when it would not delete the branch. delete takes a branch the base holds whatever HEAD is
 #                            on (nothing is lost), else as git branch -d does.
+#                            delete-branches, push-branches and pull-branches act on branches chosen together and go on
+#                            past one they cannot act on; they fail once done, saying how many of them were not and,
+#                            one a line, each with why. delete-branches takes each branch by its full ref, a local one
+#                            (refs/heads/) or origin's (refs/remotes/origin/), with the commit it was shown at, and
+#                            deletes it only while it is still there: a local one by force, removing the linked worktree
+#                            that has it open first as switch does (one open in the checkout acted in or the main
+#                            checkout stays), and origin's in one push with a lease on that commit; one gone already
+#                            counts as deleted. push-branches pushes them in one push, each to origin's of its name,
+#                            setting its upstream; pull-branches pulls each where it is open, else as fast-forward does.
 #                            discard, discard-hunk and discard-lines throw away what the Changes panel shows of a file,
 #                            its diff from HEAD to what the checkout holds (bin/forge-changes.sh diff); the checkout is
 #                            the one the file is in, a submodule's own for a file there, and the path is from its top.
@@ -302,6 +312,167 @@ clean() {
   change "$top" branch -D "$@"
 }
 
+# Why something was not done to one of several branches, on one line: git's and forgerdr's words without their prefix,
+# nor the branch's name they may start with; without git's hints, nor what a pull's fetch and merge tell as they go.
+reason_of() {
+  local name="$1" said
+  said="$(printf '%s\n' "$2" |
+    sed -E -e '/^(hint:|From |Auto-merging )/d' -e '/^[[:space:]]+([0-9a-f]+\.\.\.?[0-9a-f]+|\* \[|\+ [0-9a-f])/d' \
+      -e 's/^(error|fatal|warning|forgerdr): ?//' -e '/^[[:space:]]*$/d' |
+    paste -sd"$FIELD" - | sed "s/$FIELD/; /g")"
+  printf '%s' "${said#"$name "}"
+}
+
+# What git said first of why it failed as a whole, from what it wrote to stderr in a file.
+first_said() {
+  grep -m 1 -E '^(fatal|error):' "$1" || tail -n 1 "$1"
+}
+
+# Says how many of several branches were not done and why, one a line, and fails; says nothing when all were done.
+not_done() {
+  local verb="$1" total="$2"
+  shift 2
+  [ $# -gt 0 ] || return 0
+  { printf '%s of %s not %s:\n' "$#" "$total" "$verb"; printf '\t%s\n' "$@"; } >&2
+  exit 1
+}
+
+# What a push said of each ref it did not send, name: why, from its --porcelain lines on stdin.
+refused_refs() {
+  awk -F'\t' '$1 == "!" {
+    to = $2; sub(/^[^:]*:refs\/heads\//, "", to)
+    why = $3
+    if (why ~ /\(stale info\)/) why = "origin has commits since it was shown: look again"
+    else if (why ~ /\(fetch first\)|\(non-fast-forward\)/) why = "origin has commits it lacks: pull or rebase it first"
+    print to ": " why
+  }'
+}
+
+# Deletes branches chosen together, each still at the commit it was shown at (one gone already counts as deleted). A
+# local one goes by force, the panel having asked about its unpushed commits, the linked worktree that has it open
+# removed first as free_branch does; one open in the checkout acted in or in the main checkout stays. Origin's go in
+# one push, each only while origin has the commit shown; one origin no longer has is not pushed, a lease on it being
+# refused as one on a branch that moved is, and only the ref it was shown by goes. It goes on past a branch it cannot
+# delete.
+delete_branches() {
+  local top="$1" ref sha name folder branch at main reason status=0 total
+  local -a locals=() remotes=() failed=() leases=() specs=() unsent=()
+  shift
+  total=$(($# / 2))
+  [ $# -gt 0 ] && [ $(($# % 2)) -eq 0 ] ||
+    forge_die "delete-branches takes branches, each with the commit it was shown at"
+  while [ $# -gt 0 ]; do
+    ref="$1" sha="$2"
+    shift 2
+    [[ "$sha" =~ ^[0-9a-f]{40}([0-9a-f]{24})?$ ]] || forge_die "not a commit: $sha"
+    case "$ref" in
+      refs/heads/?*) locals+=("${ref#refs/heads/}" "$sha") ;;
+      refs/remotes/origin/?*) remotes+=("${ref#refs/remotes/origin/}" "$sha") ;;
+      *) forge_die "not a branch here or of origin: $ref" ;;
+    esac
+  done
+  set -- "${locals[@]+"${locals[@]}"}"
+  while [ $# -gt 0 ]; do
+    name="$1" sha="$2"
+    shift 2
+    reason="$( (
+      at="$(git -C "$top" rev-parse --verify -q "refs/heads/$name")" || exit 0
+      [ "$at" = "$sha" ] || forge_die "changed since it was shown: look again"
+      main=""
+      while IFS="$FIELD" read -r folder branch at; do
+        [ -n "$main" ] || main="$folder"
+        [ "$branch" = "$name" ] || continue
+        [ "$folder" != "$top" ] || forge_die "open in this checkout: switch it to another branch first"
+        [ "$folder" != "$main" ] || forge_die "open in the main checkout, $folder"
+        free_branch "$top" "$name" "$folder"
+      done < <(checkouts_of "$top")
+      change "$top" branch -D -- "$name" >/dev/null
+    ) 2>&1)" || failed+=("$name: $(reason_of "$name" "$reason")")
+  done
+  if [ ${#remotes[@]} -gt 0 ]; then
+    (remote "$top" ls-remote --heads origin) >"$scratch/heads" 2>"$scratch/said" || status=$?
+    [ "$status" -ne "$NEEDS_CREDENTIALS" ] || { cat "$scratch/said" >&2; exit "$NEEDS_CREDENTIALS"; }
+    set -- "${remotes[@]}"
+    while [ $# -gt 0 ]; do
+      if [ "$status" -ne 0 ]; then
+        unsent+=("$1")
+      elif awk -F'\t' -v ref="refs/heads/$1" '$2 == ref { found = 1 } END { exit !found }' "$scratch/heads"; then
+        leases+=("--force-with-lease=refs/heads/$1:$2")
+        specs+=(":refs/heads/$1")
+      else
+        git -C "$top" update-ref -d "refs/remotes/origin/$1" "$2" 2>/dev/null || true
+      fi
+      shift 2
+    done
+  fi
+  if [ ${#specs[@]} -gt 0 ]; then
+    (remote "$top" push --porcelain origin "${leases[@]}" "${specs[@]}") >"$scratch/pushed" 2>"$scratch/said" ||
+      status=$?
+    [ "$status" -ne "$NEEDS_CREDENTIALS" ] || { cat "$scratch/said" >&2; exit "$NEEDS_CREDENTIALS"; }
+    while IFS= read -r reason; do failed+=("origin/$reason"); done < <(refused_refs <"$scratch/pushed")
+    if [ "$status" -ne 0 ] && ! grep -q '^!' "$scratch/pushed"; then
+      for ref in "${specs[@]}"; do unsent+=("${ref#:refs/heads/}"); done
+    fi
+  fi
+  if [ ${#unsent[@]} -gt 0 ]; then
+    reason="$(reason_of "" "$(first_said "$scratch/said")")"
+    for name in "${unsent[@]}"; do failed+=("origin/$name: $reason"); done
+  fi
+  not_done deleted "$total" "${failed[@]+"${failed[@]}"}"
+}
+
+# Pushes branches chosen together in one push, each to origin's of its name and following it from then on; one origin
+# refuses, or one gone here since it was shown, does not stop the others.
+push_branches() {
+  local top="$1" name reason status=0
+  local -a specs=() failed=()
+  shift
+  [ $# -gt 0 ] || forge_die "push-branches takes the branches to push"
+  for name in "$@"; do
+    if git -C "$top" show-ref --verify -q "refs/heads/$name"; then
+      specs+=("refs/heads/$name:refs/heads/$name")
+    else
+      failed+=("$name: no such branch here any more")
+    fi
+  done
+  [ ${#specs[@]} -gt 0 ] || not_done pushed "$#" "${failed[@]}"
+  (remote "$top" push --porcelain -u origin "${specs[@]}") >"$scratch/pushed" 2>"$scratch/said" || status=$?
+  [ "$status" -ne "$NEEDS_CREDENTIALS" ] || { cat "$scratch/said" >&2; exit "$NEEDS_CREDENTIALS"; }
+  while IFS= read -r reason; do failed+=("$reason"); done < <(refused_refs <"$scratch/pushed")
+  if [ "$status" -ne 0 ] && ! grep -q '^!' "$scratch/pushed"; then
+    reason="$(reason_of "" "$(first_said "$scratch/said")")"
+    for name in "${specs[@]}"; do failed+=("${name##*:refs/heads/}: $reason"); done
+  fi
+  not_done pushed "$#" "${failed[@]+"${failed[@]}"}"
+}
+
+# Pulls branches chosen together, each as pull does one: in the checkout that has it open, else a fast-forward to
+# origin's (fast_forward). It goes on past a branch it cannot pull; credentials asked for by any fail the whole, so it
+# runs again where git can ask.
+pull_branches() {
+  local top="$1" name folder branch at open reason status credentials=""
+  local -a failed=()
+  shift
+  [ $# -gt 0 ] || forge_die "pull-branches takes the branches to pull"
+  for name in "$@"; do
+    open=""
+    while IFS="$FIELD" read -r folder branch at; do
+      [ "$branch" != "$name" ] || open="$folder"
+    done < <(checkouts_of "$top")
+    status=0
+    # A merge's conflicts are told on stdout.
+    if [ -n "$open" ]; then
+      reason="$( (remote "$open" pull --no-edit) 2>&1)" || status=$?
+    else
+      reason="$( (fast_forward "$top" "$name") 2>&1)" || status=$?
+    fi
+    [ "$status" -ne "$NEEDS_CREDENTIALS" ] || credentials="$reason"
+    [ "$status" -eq 0 ] || failed+=("$name: $(reason_of "$name" "$reason")")
+  done
+  [ -z "$credentials" ] || { printf '%s\n' "$credentials" >&2; exit "$NEEDS_CREDENTIALS"; }
+  not_done pulled "$#" "${failed[@]+"${failed[@]}"}"
+}
+
 # The branch of origin a local one follows, in full; dies when it follows none there.
 origin_merge() {
   local top="$1" branch="$2"
@@ -321,7 +492,8 @@ open_nowhere() {
 # refuses anything else.
 fast_forward() {
   local top="$1" branch="$2" merge status=0
-  merge="$(origin_merge "$top" "$branch")"
+  # Exits on its own words: a caller in an || list, as pull_branches is, runs with errexit off.
+  merge="$(origin_merge "$top" "$branch")" || exit 1
   open_nowhere "$top" "$branch"
   (remote "$top" fetch origin "$merge:refs/heads/$branch") || status=$?
   [ "$status" -ne 0 ] || return 0
@@ -762,6 +934,9 @@ run_op() {
     # Origin's branch by its full name: a short one deletes origin's tag of that name once its branch is gone.
     delete-remote) takes 1 $# "$op"; remote "$top" push origin --delete "refs/heads/$1" ;;
     clean) [ $# -gt 0 ] || forge_die "clean takes the branches to delete"; clean "$top" "$@" ;;
+    delete-branches) delete_branches "$top" "$@" ;;
+    push-branches) push_branches "$top" "$@" ;;
+    pull-branches) pull_branches "$top" "$@" ;;
     cherry-pick) takes 1 $# "$op"; change "$top" cherry-pick "$1" ;;
     revert) takes 1 $# "$op"; change "$top" revert --no-edit "$1" ;;
     reset)

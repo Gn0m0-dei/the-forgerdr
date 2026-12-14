@@ -5,12 +5,7 @@
 // time, and what came of the last one; the repository picked by hand in each space; and the Changes panel's discards,
 // run at once.
 import { exec, setShared, shared, spaces, watchFolder, window } from "herdr";
-import {
-  removesWorktree,
-  restamped,
-  splitOrders,
-  withRead,
-} from "../git-panel.js";
+import { restamped, runsLong, splitOrders, withRead } from "../git-panel.js";
 import { withPick } from "../ide.js";
 import { ROOT } from "../name.js";
 import { logError } from "./log.js";
@@ -266,7 +261,7 @@ export const runOrder = async (order) => {
   const argv = ["run", top, op, ...args];
   try {
     const result = await exec("bash", [SCRIPT, ...argv], {
-      timeout: removesWorktree(order) ? TIMEOUT.tree : TIMEOUT.network,
+      timeout: runsLong(order) ? TIMEOUT.tree : TIMEOUT.network,
     });
     return {
       id,

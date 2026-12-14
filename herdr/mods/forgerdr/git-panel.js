@@ -260,6 +260,7 @@ export const GIT_OP = Object.freeze({
   clean: "clean",
   continue: "continue",
   delete: "delete",
+  deleteBranches: "delete-branches",
   deleteForce: "delete-force",
   deleteRemote: "delete-remote",
   detach: "detach",
@@ -270,7 +271,9 @@ export const GIT_OP = Object.freeze({
   merge: "merge",
   ours: "ours",
   pull: "pull",
+  pullBranches: "pull-branches",
   push: "push",
+  pushBranches: "push-branches",
   pushForce: "push-force",
   pushLease: "push-lease",
   rebase: "rebase",
@@ -299,6 +302,7 @@ export const GIT_OP = Object.freeze({
 // Why an operation asks first: there is no undo.
 export const ASK = Object.freeze({
   agent: "agent",
+  branches: "branches",
   clean: "clean",
   drop: "drop",
   force: "force",
@@ -311,11 +315,13 @@ export const ASK = Object.freeze({
 /** @typedef {typeof ASK[keyof typeof ASK]} AskKind */
 
 /**
- * What an operation asks before it runs, and the AI session at work in the checkout it changes, when one is.
- * @typedef {{ kind: AskKind, agent: string | null }} Ask
+ * What an operation asks before it runs, and the AI session at work in the checkout it changes, when one is; one on
+ * several branches carries its own words, made with the menu that offers it: the lines that name them and its yes.
+ * @typedef {{ kind: Exclude<AskKind, typeof ASK.branches>, agent: string | null }
+ *   | { kind: typeof ASK.branches, agent: null, lines: string[], confirm: string }} Ask
  */
 
-/** @type {Partial<Record<GitOp, AskKind>>} */
+/** @type {Partial<Record<GitOp, Exclude<AskKind, typeof ASK.branches>>>} */
 const ASKED = {
   [GIT_OP.clean]: ASK.clean,
   [GIT_OP.deleteForce]: ASK.unpushed,
@@ -343,15 +349,31 @@ const FROM_WORKTREE = new Set([
   GIT_OP.switch,
 ]);
 
+// What acts on several branches and goes on past one it cannot act on: what fails says which were not done.
+/** @type {ReadonlySet<GitOp>} */
+const SEVERAL = new Set([
+  GIT_OP.deleteBranches,
+  GIT_OP.pullBranches,
+  GIT_OP.pushBranches,
+]);
+
 const HARD = "hard";
 
 /**
  * Whether an operation takes its branch from the worktree that has it open, removing that worktree first: it asks
- * first, and it is given the time a whole tree takes to delete.
+ * first.
  * @param {GitCommand} command
  */
 export const removesWorktree = ({ op, args }) =>
   FROM_WORKTREE.has(op) && args.length === 2;
+
+/**
+ * Whether an operation is given the time a whole tree takes to delete: one that removes a worktree, or acts on several
+ * branches, each with its own push, pull or worktree.
+ * @param {GitCommand} command
+ */
+export const runsLong = (command) =>
+  removesWorktree(command) || SEVERAL.has(command.op);
 
 /**
  * What an operation asks first, if anything: a hard reset, a worktree removed to take its branch, a force push, a
@@ -380,6 +402,7 @@ export const askOf = (command, working) => {
 // What a right click lands on.
 export const TARGET = Object.freeze({
   branch: "branch",
+  branches: "branches",
   commit: "commit",
   conflict: "conflict",
   local: "local",
@@ -390,10 +413,12 @@ export const TARGET = Object.freeze({
 /** @typedef {typeof TARGET[keyof typeof TARGET]} TargetKind */
 
 /**
- * The fields each target carries, by its kind: a branch or origin's by its name, a commit, a file in conflict by its
- * path in the checkout acted in, a stash by its place and the commit read there; the local branches' head, none.
+ * The fields each target carries, by its kind: a branch or origin's by its name, branches chosen together (local ones
+ * and origin's, as origin/<name>), a commit, a file in conflict by its path in the checkout acted in, a stash by its
+ * place and the commit read there; the local branches' head, none.
  * @typedef {object} GitTargetFields
  * @property {{ name: string }} branch
+ * @property {{ locals: string[], remotes: string[] }} branches
  * @property {{ sha: string, subject: string }} commit
  * @property {{ path: string }} conflict
  * @property {{}} local
@@ -427,6 +452,7 @@ const stashSubject = (sha) => ({ kind: SUBJECT.stash, name: sha });
 /** The row each target stands for; the local branches' head and a file in conflict for none. @type {{ readonly [K in TargetKind]: (target: GitTargetFields[K]) => GitSubject | null }} */
 const SUBJECT_OF = Object.freeze({
   [TARGET.branch]: ({ name }) => branchSubject(name),
+  [TARGET.branches]: () => null,
   [TARGET.commit]: ({ sha }) => commitSubject(sha),
   [TARGET.conflict]: () => null,
   [TARGET.local]: () => null,
@@ -467,7 +493,7 @@ export const ACTION = Object.freeze({
  * to show; the worktree to remove, as the forge's Remove worktree does; the branch a worktree is made on; a file to
  * open in the IDE or in an editor.
  * @typedef {object} GitActionFields
- * @property {{ command: GitCommand, ask: Ask | null, on: GitSubject | null }} command
+ * @property {{ command: GitCommand, ask: Ask | null, on: GitSubject | null, more?: GitSubject[] }} command
  * @property {{ editor: Editor, path: string }} editor
  * @property {{ top: string, path: string }} ide
  * @property {{ op: NameOp, top: string, subject: string, value: string, on: GitSubject | null }} name
@@ -686,6 +712,13 @@ const upstreamOf = ({ name, upstream }, { refs, working }) => {
 };
 
 /**
+ * Whether a branch has commits nobody else has: ahead of its upstream, or none and the base holding it not.
+ * @param {BranchRef} branch
+ */
+const pushedNowhere = ({ ahead, upstream, held }) =>
+  ahead > 0 || (upstream === null && !held);
+
+/**
  * What deletes a branch: open nowhere; open in a worktree other than the checkout acted in, removing it first; never
  * the main checkout's. With commits nobody else has (ahead of its upstream, or none and the base holding it not), by
  * force, which asks first.
@@ -695,9 +728,7 @@ const upstreamOf = ({ name, upstream }, { refs, working }) => {
  */
 const deleteOf = (branch, { acting, refs, working }) => {
   const { name, worktree } = branch;
-  const unpushed =
-    branch.ahead > 0 || (branch.upstream === null && !branch.held);
-  const op = unpushed ? GIT_OP.deleteForce : GIT_OP.delete;
+  const op = pushedNowhere(branch) ? GIT_OP.deleteForce : GIT_OP.delete;
   if (worktree === null)
     return [
       run(
@@ -1000,6 +1031,223 @@ const conflictItems = (path, { acting, editors, refs, working }) => {
 export const cleanable = (refs) =>
   refs.local.filter(({ merged }) => merged).map(({ name }) => name);
 
+/**
+ * A branch chosen with others that an order leaves as it is, and why.
+ * @typedef {{ name: string, why: string }} Staying
+ */
+
+/** @param {Staying[]} staying */
+const stayLines = (staying) =>
+  staying.length === 0
+    ? []
+    : [
+        `These stay: ${staying.map(({ name, why }) => `${name} (${why})`).join(", ")}`,
+      ];
+
+/** "a", "a and b", "a, b and c". @param {string[]} names */
+const listed = (names) =>
+  names.length < 2
+    ? names.join("")
+    : `${names.slice(0, -1).join(", ")} and ${names.at(-1)}`;
+
+/** @param {number} count */
+const branchCount = (count) => counted(count, "branch", "branches");
+
+/**
+ * An order on several branches: its question names them, and it marks all of their rows.
+ * @param {GitCommand} command
+ * @param {string} confirm its question's yes
+ * @param {string[]} lines what its question says
+ * @param {GitSubject[]} subjects its rows
+ * @returns {GitMenuItem}
+ */
+const several = (command, confirm, lines, subjects) => {
+  const [on = null, ...more] = subjects;
+  return {
+    action: {
+      ask: { agent: null, confirm, kind: ASK.branches, lines },
+      command,
+      kind: ACTION.command,
+      more,
+      on,
+    },
+    label: command.label,
+  };
+};
+
+/**
+ * What pulls local branches chosen together: each as Pull does one, so one that follows no branch of origin stays.
+ * @param {BranchRef[]} locals
+ * @param {MenuContext} context
+ * @returns {GitMenuItem[]}
+ */
+const pullSeveral = (locals, { acting, refs }) => {
+  const taking = locals.filter(
+    ({ upstream, worktree }) =>
+      refs.origin &&
+      upstream !== null &&
+      (worktree !== null || upstream.startsWith(ORIGIN)),
+  );
+  if (!taking.length) return [];
+  const names = taking.map(({ name }) => name);
+  const staying = locals
+    .filter((branch) => !taking.includes(branch))
+    .map(({ name }) => ({ name, why: "follows no branch of origin" }));
+  return [
+    several(
+      {
+        args: names,
+        label: `Pull ${branchCount(names.length)}`,
+        op: GIT_OP.pullBranches,
+        top: acting.top,
+      },
+      "Pull them",
+      [
+        "Each takes what origin has, with a pull where it is open, else as a fast-forward:",
+        ...names,
+        ...stayLines(staying),
+      ],
+      names.map(branchSubject),
+    ),
+  ];
+};
+
+/**
+ * What pushes local branches chosen together, in one push, each to origin's of its name.
+ * @param {BranchRef[]} locals
+ * @param {MenuContext} context
+ * @returns {GitMenuItem[]}
+ */
+const pushSeveral = (locals, { acting, refs }) => {
+  if (!refs.origin) return [];
+  const names = locals.map(({ name }) => name);
+  return [
+    several(
+      {
+        args: names,
+        label: `Push ${branchCount(names.length)}`,
+        op: GIT_OP.pushBranches,
+        top: acting.top,
+      },
+      "Push them",
+      [
+        "Each goes to origin's branch of its name, which it follows from then on:",
+        ...names,
+      ],
+      names.map(branchSubject),
+    ),
+  ];
+};
+
+/**
+ * What deletes branches chosen together, each at the commit the panel read: the local ones open nowhere or in a linked
+ * worktree, by force once the question has named those whose commits are pushed nowhere; origin's chosen, and with
+ * withOrigin those of origin the local ones follow. A local one open in the checkout acted in or in the main checkout
+ * stays.
+ * @param {BranchRef[]} locals
+ * @param {NamedRef[]} remotes
+ * @param {MenuContext} context
+ * @param {boolean} withOrigin
+ * @returns {GitMenuItem[]}
+ */
+const deleteSeveral = (locals, remotes, { acting, refs }, withOrigin) => {
+  const going = locals.filter(
+    ({ worktree }) => worktree !== acting.top && worktree !== refs.repo,
+  );
+  const staying = locals
+    .filter((branch) => !going.includes(branch))
+    .map(({ name, worktree }) => ({
+      name,
+      why:
+        worktree === acting.top
+          ? "open in this checkout"
+          : "open in the main checkout",
+    }));
+  const chosen = refs.origin ? remotes : [];
+  const followed =
+    withOrigin && refs.origin
+      ? refs.remote.filter(
+          (ref) =>
+            !chosen.includes(ref) &&
+            going.some(({ upstream }) => upstream === ref.name),
+        )
+      : [];
+  const origins = [...chosen, ...followed];
+  const count = going.length + chosen.length;
+  if (count === 0 || (withOrigin && followed.length === 0)) return [];
+  const originNames = origins.map(({ name }) => name);
+  const marks = going.map((branch) => {
+    const notes = [
+      ...(branch.worktree === null
+        ? []
+        : [`its worktree, ${branch.worktree}, is removed first`]),
+      ...(pushedNowhere(branch) ||
+      (!branch.held &&
+        branch.upstream !== null &&
+        originNames.includes(branch.upstream))
+        ? ["its commits pushed nowhere are lost with it"]
+        : []),
+    ];
+    return notes.length ? `${branch.name}: ${notes.join("; ")}` : branch.name;
+  });
+  return [
+    several(
+      {
+        args: [
+          ...going.flatMap(({ name, sha }) => [`${REFS.heads}${name}`, sha]),
+          ...origins.flatMap(({ name, sha }) => [
+            `${REFS.remotes}${name}`,
+            sha,
+          ]),
+        ],
+        label: withOrigin
+          ? `Delete ${branchCount(count)} and ${followed.length} on origin`
+          : `Delete ${branchCount(count)}${going.length === 0 ? " of origin" : ""}`,
+        op: GIT_OP.deleteBranches,
+        top: acting.top,
+      },
+      "Delete them",
+      [
+        "These are deleted:",
+        ...marks,
+        ...chosen.map(({ name }) => name),
+        ...(going.some(({ worktree }) => worktree !== null)
+          ? [
+              "A worktree goes with the spaces open on it; uncommitted work, unsaved files in its IDE or a golem at work there keep it, and its branch.",
+            ]
+          : []),
+        ...(originNames.length === 0
+          ? []
+          : [
+              `${listed(originNames)} ${originNames.length === 1 ? "is" : "are"} deleted on origin${going.length === 0 ? "" : " too"}, for everyone who works with ${originNames.length === 1 ? "it" : "them"}.`,
+            ]),
+        ...stayLines(staying),
+      ],
+      [...going.map(({ name }) => name), ...originNames].map(branchSubject),
+    ),
+  ];
+};
+
+/**
+ * What applies to branches chosen together: to local ones alone a pull, a push and the deletes; to origin's alone their
+ * delete; to a mix only the deletes.
+ * @param {string[]} localNames
+ * @param {string[]} remoteNames origin/<name>
+ * @param {MenuContext} context
+ * @returns {GitMenuItem[]}
+ */
+const severalItems = (localNames, remoteNames, context) => {
+  const { refs } = context;
+  const locals = refs.local.filter(({ name }) => localNames.includes(name));
+  const remotes = refs.remote.filter(({ name }) => remoteNames.includes(name));
+  return [
+    ...(remotes.length === 0 ? pullSeveral(locals, context) : []),
+    ...(remotes.length === 0 ? pushSeveral(locals, context) : []),
+    ...deleteSeveral(locals, remotes, context, false),
+    ...deleteSeveral(locals, remotes, context, true),
+  ];
+};
+
 /** @param {MenuContext} context @returns {GitMenuItem[]} */
 const localItems = (context) => {
   const merged = cleanable(context.refs);
@@ -1043,6 +1291,8 @@ const ITEMS = Object.freeze({
     const branch = context.refs.local.find((one) => one.name === name);
     return branch === undefined ? [] : branchItems(branch, context);
   },
+  [TARGET.branches]: ({ locals, remotes }, context) =>
+    severalItems(locals, remotes, context),
   [TARGET.commit]: ({ sha }, context) => commitItems(sha, context),
   [TARGET.conflict]: ({ path }, context) => conflictItems(path, context),
   [TARGET.local]: (_target, context) => localItems(context),
@@ -1559,7 +1809,7 @@ export const columnRows = (refs, shut) => [
 const unpushedLine = (branch) =>
   `${branch} has commits pushed nowhere: they are lost with it.`;
 
-/** @type {Record<AskKind, (command: GitCommand) => Omit<AskText, "title">>} */
+/** @type {Record<Exclude<AskKind, typeof ASK.branches>, (command: GitCommand) => Omit<AskText, "title">>} */
 const ASK_TEXT = {
   [ASK.agent]: () => ({
     confirm: "Go ahead",
@@ -1620,7 +1870,8 @@ const ASK_TEXT = {
  * @returns {AskText}
  */
 export const askText = (ask, command) => {
-  const { confirm, lines } = ASK_TEXT[ask.kind](command);
+  const { confirm, lines } =
+    ask.kind === ASK.branches ? ask : ASK_TEXT[ask.kind](command);
   return {
     confirm,
     lines: [
@@ -1730,7 +1981,8 @@ const MAKE = { [GIT_OP.branch]: "make a ", [GIT_OP.tag]: "make a " };
 
 /**
  * What the dialog says when an operation failed: "Can't" and its label, then git's own words without their prefixes,
- * its empty lines and its last "Aborting", the files it names apart.
+ * its empty lines and its last "Aborting", the files it names apart. One on several branches says some were not done,
+ * each with why, which wraps.
  * @param {Pick<GitCommand, "label" | "op">} command the operation, as the menu said it
  * @param {string} message what came of it (bridges/git-panel.js runOrder)
  * @returns {FailureText}
@@ -1740,9 +1992,11 @@ export const failureText = ({ label, op }, message) => ({
     const text = line.replace(SAID, "").trim();
     return text === "" || text === ABORTING
       ? []
-      : [{ file: line.startsWith("\t"), text }];
+      : [{ file: line.startsWith("\t") && !SEVERAL.has(op), text }];
   }),
-  title: `Can't ${MAKE[op] ?? ""}${label.charAt(0).toLowerCase()}${label.slice(1)}`,
+  title: SEVERAL.has(op)
+    ? `Not all done: ${label.charAt(0).toLowerCase()}${label.slice(1)}`
+    : `Can't ${MAKE[op] ?? ""}${label.charAt(0).toLowerCase()}${label.slice(1)}`,
 });
 
 /**
@@ -1773,7 +2027,7 @@ export const discardFailure = (discard, message) => {
 /**
  * An order the menu, the dialog or the panel leaves: a command, in a repository, under a fresh id, what it acts on (null
  * for no row: a continue or an abort, the merged branches cleaned, a file in conflict), and when it was left.
- * @typedef {GitCommand & { id: string, repo: string, on: GitSubject | null, at: number }} GitOrder
+ * @typedef {GitCommand & { id: string, repo: string, on: GitSubject | null, more?: GitSubject[], at: number }} GitOrder
  */
 
 // How long an order waits to run: one older was left before the app quit or the mod reloaded, and nobody waits on it.
@@ -1870,18 +2124,87 @@ export const busyRows = (running, waiting, held) => {
     ...waiting.map((order) => ({ order, queued: true })),
   ]
     .filter(({ order }) => order.repo === held.repo)
-    .map(({ order: { label, on }, queued }) => ({
+    .map(({ order: { label, on, more = [] }, queued }) => ({
       busy: { label, waiting: queued },
-      on: on !== null && HOLDS[on.kind](held, on.name) ? on : null,
+      on: (on === null ? [] : [on, ...more]).filter((one) =>
+        HOLDS[one.kind](held, one.name),
+      ),
     }));
   /** @type {Map<string, Busy>} */
   const rows = new Map();
   for (const { busy, on } of orders)
-    if (on !== null && !rows.has(subjectKey(on)))
-      rows.set(subjectKey(on), busy);
+    for (const one of on)
+      if (!rows.has(subjectKey(one))) rows.set(subjectKey(one), busy);
   return {
-    head: orders.filter(({ on }) => on === null).map(({ busy }) => busy),
+    head: orders.filter(({ on }) => on.length === 0).map(({ busy }) => busy),
     rows,
+  };
+};
+
+// How a click chooses rows of the column: the row alone, the rows from the last one chosen alone or with the primary
+// key to it (Shift), or the row in or out of those chosen (the primary key: ⌘ on macOS, Ctrl elsewhere).
+export const ROW_PICK = Object.freeze({
+  only: "only",
+  range: "range",
+  toggle: "toggle",
+});
+
+/** @typedef {typeof ROW_PICK[keyof typeof ROW_PICK]} RowPick */
+
+/**
+ * The rows chosen, by key, in the order they were chosen, and the one a range starts from.
+ * @typedef {{ anchor: string, keys: string[] }} RowChoice
+ */
+
+/** @type {RowChoice} */
+export const NO_CHOICE = Object.freeze({ anchor: "", keys: [] });
+
+/**
+ * @param {{ primary: boolean, shift: boolean }} held the keys held as the row was pressed
+ * @returns {RowPick}
+ */
+export const rowPick = ({ primary, shift }) =>
+  shift ? ROW_PICK.range : primary ? ROW_PICK.toggle : ROW_PICK.only;
+
+/**
+ * The rows chosen once a row is clicked.
+ * @param {RowChoice} choice
+ * @param {string} key the row clicked
+ * @param {RowPick} pick
+ * @param {string[]} order the keys of the rows that can be chosen, as the column shows them
+ * @returns {RowChoice}
+ */
+export const pickRow = (choice, key, pick, order) => {
+  if (pick === ROW_PICK.toggle) {
+    const kept = choice.keys.filter((one) => order.includes(one));
+    return {
+      anchor: key,
+      keys: kept.includes(key)
+        ? kept.filter((one) => one !== key)
+        : [...kept, key],
+    };
+  }
+  const from = order.indexOf(choice.anchor);
+  const to = order.indexOf(key);
+  if (pick === ROW_PICK.only || from === -1 || to === -1)
+    return { anchor: key, keys: [key] };
+  return {
+    anchor: choice.anchor,
+    keys: order.slice(Math.min(from, to), Math.max(from, to) + 1),
+  };
+};
+
+/**
+ * The rows chosen that the column still shows, once it is laid out again.
+ * @param {RowChoice} choice
+ * @param {string[]} order
+ * @returns {RowChoice}
+ */
+export const keptChoice = (choice, order) => {
+  const keys = choice.keys.filter((key) => order.includes(key));
+  return {
+    anchor: order.includes(choice.anchor) ? choice.anchor : (keys.at(0) ?? ""),
+    keys,
   };
 };
 

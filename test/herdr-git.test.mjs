@@ -35,14 +35,20 @@ import {
   graphCheckoutItem,
   graphRows,
   headWaiting,
+  keptChoice,
   laneStart,
   menuItems,
+  NO_CHOICE,
   nameOrder,
   nameText,
+  pickRow,
+  ROW_PICK,
   removesWorktree,
   repoOf,
   repoOptions,
   restamped,
+  rowPick,
+  runsLong,
   SPLIT,
   SUBJECT,
   sessionsAt,
@@ -2119,4 +2125,375 @@ test("the wait before a commit's diff is laid out throws past it once the copy c
   });
   await rejects(showDetail(parts), /the copy closed/);
   deepStrictEqual(steps, ["read"]);
+});
+
+// Several branches chosen together in the column: the repository's main checkout acts, on main.
+const many = {
+  ...refs,
+  head: {
+    "/r/api": refs.head["/r/api"],
+    "/r/api-side": { branch: "side", conflicts: [], op: null, sha: "s" },
+  },
+  local: [
+    refs.local[0],
+    refs.local[1],
+    {
+      ahead: 2,
+      behind: 0,
+      held: false,
+      merged: false,
+      name: "wip",
+      sha: "w",
+      upstream: "origin/wip",
+      worktree: null,
+    },
+    {
+      ahead: 0,
+      behind: 1,
+      held: false,
+      merged: false,
+      name: "side",
+      sha: "s",
+      upstream: "origin/side",
+      worktree: "/r/api-side",
+    },
+    {
+      ahead: 0,
+      behind: 0,
+      held: false,
+      merged: false,
+      name: "loose",
+      sha: "l",
+      upstream: null,
+      worktree: null,
+    },
+  ],
+  remote: [
+    { name: "origin/main", sha: "b" },
+    { name: "origin/wip", sha: "w0" },
+    { name: "origin/side", sha: "s0" },
+    { name: "origin/gone", sha: "g" },
+  ],
+};
+/** @param {string[]} names */
+const chosenItems = (names, more = {}) =>
+  menuItems(
+    {
+      kind: TARGET.branches,
+      locals: names.filter((name) => !name.startsWith("origin/")),
+      remotes: names.filter((name) => name.startsWith("origin/")),
+    },
+    context({ refs: many, ...more }),
+  );
+/** @param {import("../herdr/mods/forgerdr/git-panel.js").GitMenuItem | undefined} one */
+const commandOf = (one) =>
+  one?.action.kind === ACTION.command ? one.action : null;
+
+test("a click chooses one row, Shift the rows from the last one chosen, and the primary key takes one in or out", () => {
+  const order = ["branch:a", "branch:b", "branch:c", "remote:origin/a"];
+  const one = pickRow(NO_CHOICE, "branch:b", ROW_PICK.only, order);
+  deepStrictEqual(one, { anchor: "branch:b", keys: ["branch:b"] });
+  deepStrictEqual(pickRow(one, "remote:origin/a", ROW_PICK.range, order), {
+    anchor: "branch:b",
+    keys: ["branch:b", "branch:c", "remote:origin/a"],
+  });
+  deepStrictEqual(pickRow(one, "branch:a", ROW_PICK.range, order).keys, [
+    "branch:a",
+    "branch:b",
+  ]);
+  const two = pickRow(one, "branch:a", ROW_PICK.toggle, order);
+  deepStrictEqual(two, { anchor: "branch:a", keys: ["branch:b", "branch:a"] });
+  deepStrictEqual(pickRow(two, "branch:b", ROW_PICK.toggle, order), {
+    anchor: "branch:b",
+    keys: ["branch:a"],
+  });
+  // A range from a row no longer shown starts from the row clicked.
+  deepStrictEqual(
+    pickRow(
+      { anchor: "branch:x", keys: [] },
+      "branch:c",
+      ROW_PICK.range,
+      order,
+    ),
+    {
+      anchor: "branch:c",
+      keys: ["branch:c"],
+    },
+  );
+  deepStrictEqual(
+    [
+      rowPick({ primary: false, shift: false }),
+      rowPick({ primary: true, shift: false }),
+      rowPick({ primary: true, shift: true }),
+    ],
+    [ROW_PICK.only, ROW_PICK.toggle, ROW_PICK.range],
+  );
+  deepStrictEqual(rowPick({ primary: false, shift: true }), ROW_PICK.range);
+  // A stash, chosen alone by a click, is let go once a branch is taken in.
+  deepStrictEqual(
+    pickRow(
+      { anchor: "stash:s1", keys: ["stash:s1"] },
+      "branch:a",
+      ROW_PICK.toggle,
+      order,
+    ),
+    { anchor: "branch:a", keys: ["branch:a"] },
+  );
+  deepStrictEqual(keptChoice(two, ["branch:a", "branch:c"]), {
+    anchor: "branch:a",
+    keys: ["branch:a"],
+  });
+  deepStrictEqual(
+    keptChoice({ anchor: "branch:x", keys: ["branch:x", "branch:c"] }, [
+      "branch:c",
+    ]),
+    { anchor: "branch:c", keys: ["branch:c"] },
+  );
+  deepStrictEqual(keptChoice(two, ["branch:c"]), { anchor: "", keys: [] });
+});
+
+test("local branches chosen together are pulled, pushed and deleted, here or on origin too", () => {
+  const items = chosenItems(["main", "done", "wip", "side", "loose"]);
+  deepStrictEqual(labels(items), [
+    "Pull 3 branches",
+    "Push 5 branches",
+    "Delete 4 branches",
+    "Delete 4 branches and 2 on origin",
+  ]);
+  const pull = commandOf(item(items, "Pull 3 branches"));
+  deepStrictEqual(pull?.command, {
+    args: ["main", "wip", "side"],
+    label: "Pull 3 branches",
+    op: GIT_OP.pullBranches,
+    top: "/r/api",
+  });
+  deepStrictEqual(pull?.ask?.kind === ASK.branches ? pull.ask.lines : [], [
+    "Each takes what origin has, with a pull where it is open, else as a fast-forward:",
+    "main",
+    "wip",
+    "side",
+    "These stay: done (follows no branch of origin), loose (follows no branch of origin)",
+  ]);
+  deepStrictEqual(commandOf(item(items, "Push 5 branches"))?.command.args, [
+    "main",
+    "done",
+    "wip",
+    "side",
+    "loose",
+  ]);
+  const del = commandOf(item(items, "Delete 4 branches"));
+  deepStrictEqual(del?.command, {
+    args: [
+      "refs/heads/done",
+      "a",
+      "refs/heads/wip",
+      "w",
+      "refs/heads/side",
+      "s",
+      "refs/heads/loose",
+      "l",
+    ],
+    label: "Delete 4 branches",
+    op: GIT_OP.deleteBranches,
+    top: "/r/api",
+  });
+  deepStrictEqual(del?.ask, {
+    agent: null,
+    confirm: "Delete them",
+    kind: ASK.branches,
+    lines: [
+      "These are deleted:",
+      "done",
+      "wip: its commits pushed nowhere are lost with it",
+      "side: its worktree, /r/api-side, is removed first",
+      "loose: its commits pushed nowhere are lost with it",
+      "A worktree goes with the spaces open on it; uncommitted work, unsaved files in its IDE or a golem at work there keep it, and its branch.",
+      "These stay: main (open in this checkout)",
+    ],
+  });
+  deepStrictEqual(
+    [del?.on, del?.more],
+    [
+      { kind: SUBJECT.branch, name: "done" },
+      ["wip", "side", "loose"].map((name) => ({ kind: SUBJECT.branch, name })),
+    ],
+  );
+  const both = commandOf(item(items, "Delete 4 branches and 2 on origin"));
+  deepStrictEqual(both?.command.args.slice(8), [
+    "refs/remotes/origin/wip",
+    "w0",
+    "refs/remotes/origin/side",
+    "s0",
+  ]);
+  // side's commits are on origin/side alone, which goes too.
+  deepStrictEqual(both?.ask?.kind === ASK.branches ? both.ask.lines : [], [
+    "These are deleted:",
+    "done",
+    "wip: its commits pushed nowhere are lost with it",
+    "side: its worktree, /r/api-side, is removed first; its commits pushed nowhere are lost with it",
+    "loose: its commits pushed nowhere are lost with it",
+    "A worktree goes with the spaces open on it; uncommitted work, unsaved files in its IDE or a golem at work there keep it, and its branch.",
+    "origin/wip and origin/side are deleted on origin too, for everyone who works with them.",
+    "These stay: main (open in this checkout)",
+  ]);
+});
+
+test("origin's branches chosen together are deleted there, and a mix offers only what takes both", () => {
+  const remotes = chosenItems(["origin/wip", "origin/gone"]);
+  deepStrictEqual(labels(remotes), ["Delete 2 branches of origin"]);
+  deepStrictEqual(commandOf(remotes[0])?.command.args, [
+    "refs/remotes/origin/wip",
+    "w0",
+    "refs/remotes/origin/gone",
+    "g",
+  ]);
+  const remoteAsk = commandOf(remotes[0])?.ask;
+  deepStrictEqual(remoteAsk?.kind === ASK.branches ? remoteAsk.lines : [], [
+    "These are deleted:",
+    "origin/wip",
+    "origin/gone",
+    "origin/wip and origin/gone are deleted on origin, for everyone who works with them.",
+  ]);
+  deepStrictEqual(labels(chosenItems(["done", "origin/gone"])), [
+    "Delete 2 branches",
+  ]);
+  deepStrictEqual(labels(chosenItems(["wip", "origin/gone"])), [
+    "Delete 2 branches",
+    "Delete 2 branches and 1 on origin",
+  ]);
+  // Origin's branch a local one follows, chosen too, goes once, and there is nothing more to delete on origin.
+  deepStrictEqual(labels(chosenItems(["wip", "origin/wip"])), [
+    "Delete 2 branches",
+  ]);
+  deepStrictEqual(
+    commandOf(
+      item(
+        chosenItems(["wip", "side", "origin/wip"]),
+        "Delete 3 branches and 1 on origin",
+      ),
+    )?.command.args,
+    [
+      "refs/heads/wip",
+      "w",
+      "refs/heads/side",
+      "s",
+      "refs/remotes/origin/wip",
+      "w0",
+      "refs/remotes/origin/side",
+      "s0",
+    ],
+  );
+  // Without origin there is nothing to pull, push or delete there.
+  deepStrictEqual(
+    labels(chosenItems(["wip", "loose"], { refs: { ...many, origin: false } })),
+    ["Delete 2 branches"],
+  );
+  // A branch open in the checkout acted in or the main checkout alone: nothing to delete.
+  deepStrictEqual(labels(chosenItems(["main"])), [
+    "Pull 1 branch",
+    "Push 1 branch",
+  ]);
+  // Acting in a linked worktree, its branch and the main checkout's stay, each saying why.
+  const fromSide = commandOf(
+    item(
+      chosenItems(["main", "side", "wip"], {
+        acting: { branch: "side", top: "/r/api-side" },
+      }),
+      "Delete 1 branch",
+    ),
+  );
+  deepStrictEqual(
+    [
+      fromSide?.command.args,
+      fromSide?.command.top,
+      fromSide?.ask?.kind === ASK.branches ? fromSide.ask.lines.at(-1) : "",
+    ],
+    [
+      ["refs/heads/wip", "w"],
+      "/r/api-side",
+      "These stay: main (open in the main checkout), side (open in this checkout)",
+    ],
+  );
+});
+
+test("an order on several rows marks every one of them", () => {
+  const busy = busyRows(
+    {
+      ...busyOrder("delete", onMain),
+      more: [
+        { kind: SUBJECT.branch, name: "done" },
+        { kind: SUBJECT.branch, name: "gone" },
+      ],
+    },
+    [],
+    loaded,
+  );
+  deepStrictEqual(
+    [
+      busyOf(busy, [onMain]),
+      busyOf(busy, [{ kind: SUBJECT.branch, name: "done" }]),
+    ],
+    [
+      { label: "Order delete", waiting: false },
+      { label: "Order delete", waiting: false },
+    ],
+  );
+  deepStrictEqual(busy.head, []);
+});
+
+test("what several branches did not do says which and why, under a title that some were done", () => {
+  const text = failureText(
+    { label: "Delete 3 branches", op: GIT_OP.deleteBranches },
+    "1 of 3 not deleted:\n\twip: changed since it was shown: look again",
+  );
+  deepStrictEqual(text, {
+    lines: [
+      { file: false, text: "1 of 3 not deleted:" },
+      { file: false, text: "wip: changed since it was shown: look again" },
+    ],
+    title: "Not all done: delete 3 branches",
+  });
+  const asked = askText(
+    {
+      agent: null,
+      confirm: "Push them",
+      kind: ASK.branches,
+      lines: [
+        "Each goes to origin's branch of its name, which it follows from then on:",
+        "wip",
+      ],
+    },
+    {
+      args: ["wip"],
+      label: "Push 1 branch",
+      op: GIT_OP.pushBranches,
+      top: "/r/api",
+    },
+  );
+  deepStrictEqual(asked, {
+    confirm: "Push them",
+    lines: [
+      "Each goes to origin's branch of its name, which it follows from then on:",
+      "wip",
+    ],
+    title: "Push 1 branch",
+  });
+  deepStrictEqual(
+    [
+      runsLong({
+        args: ["wip"],
+        label: "",
+        op: GIT_OP.pushBranches,
+        top: "/r/api",
+      }),
+      runsLong({ args: ["wip"], label: "", op: GIT_OP.push, top: "/r/api" }),
+      runsLong({
+        args: ["wip", "/r/api-wip"],
+        label: "",
+        op: GIT_OP.delete,
+        top: "/r/api",
+      }),
+    ],
+    [true, false, true],
+  );
 });

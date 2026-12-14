@@ -1,10 +1,12 @@
 // The Git panel, beside the IDE and Changes: the shown forge's repository as a graph of its commits, every branch's,
 // origin's and the tags' (bin/forge-git.sh), beside a column of its local branches, origin's and its stashes; with
 // several repositories, a list to pick the one shown, which follows the shown space until one is picked by hand there.
-// A click on a commit shows its files and its diff below; one on a branch goes to its commit. A right click opens what
-// applies there (roles/git-menu.js), which leaves orders this copy runs one at a time, in the checkout acted in: the
-// shown space's; a double click checks out what it lands on, as that menu's item would. While an order runs or waits,
-// the row it changes shows dots, in the column and in the graph; one with no row the panel holds waits in the head.
+// A click on a commit shows its files and its diff below; one on a branch goes to its commit. Branches, local and
+// origin's, are chosen together with the primary key (⌘ on macOS, Ctrl elsewhere) or Shift held, and Esc lets them go.
+// A right click opens what applies there (roles/git-menu.js), on a row chosen with others to all of them, which leaves
+// orders this copy runs one at a time, in the checkout acted in: the shown space's; a double click checks out what it
+// lands on, as that menu's item would. While an order runs or waits, the row it changes shows dots, in the column and
+// in the graph; one with no row the panel holds waits in the head.
 // When an operation stops on conflicts, a strip lists the files, each with its own menu, and offers to send them all to
 // an AI session, to continue once none is left, or to abort.
 // The session bar's copy reads the refs and fetches origin (bridges/git-panel.js); this copy reads the graph in batches
@@ -47,6 +49,7 @@ import {
   keepPanelMaximized,
   panelOnShow,
   panelWantsMaximized,
+  platformNow,
   zoomOf,
 } from "../bridges/layout.js";
 import { logError } from "../bridges/log.js";
@@ -85,9 +88,14 @@ import {
   graphCheckoutItem,
   graphRows,
   headWaiting,
+  keptChoice,
   laneStart,
+  NO_CHOICE,
+  pickRow,
+  ROW_PICK,
   repoOf,
   repoOptions,
+  rowPick,
   SPLIT,
   sessionsAt,
   showDetail,
@@ -97,6 +105,7 @@ import {
   TARGET,
 } from "../git-panel.js";
 import { colourer, colourRange } from "../highlight.js";
+import { primaryHeld } from "../input.js";
 import { KEY_BUTTON, keyButton } from "../kit/buttons.js";
 import { noteLine, sessionChoice, sessionRow } from "../kit/changes.js";
 import { control } from "../kit/control.js";
@@ -165,6 +174,9 @@ const CONFLICTS_SHOWN = 5;
 // What the panel keeps in its own storage: the AI session the conflicts went to last, and the column's width.
 const STORE = Object.freeze({ column: "git.split", session: "git.session" });
 const DOUBLE_CLICK = 2;
+// The column's rows chosen together: the branches, local and origin's; a stash is chosen only alone.
+/** @type {ReadonlySet<string>} */
+const CHOOSABLE = new Set(["branch", "remote"]);
 // The panel's border, on each side.
 const PANEL_BORDER = 2;
 
@@ -316,8 +328,11 @@ export const gitPanel = (cx) => {
   let folds = new Map();
   /** @type {Set<string>} the parts of the column folded */
   let shutParts = new Set();
-  // The column's row clicked last, by its key: lit until another is.
-  let picked = "";
+  // The column's rows chosen, by key: the one clicked last, or branches chosen together; lit until another click.
+  /** @type {import("../git-panel.js").RowChoice} */
+  let chosen = NO_CHOICE;
+  // Whether Shift and the primary key were held at the last press in the column: what its click chooses is told by it.
+  let held = { primary: false, shift: false };
   let picking = false;
   let pickingSession = false;
   let pickedSession = stored(STORE.session);
@@ -347,6 +362,9 @@ export const gitPanel = (cx) => {
   sessionSearch.on("change", (_event, cx) => cx.notify());
   const graphScroll = VirtualListScrollHandle.new();
   const columnScroll = VirtualListScrollHandle.new();
+  // The column's keys, which have the keyboard once branches are chosen together: Esc lets them go. They are on an
+  // element of no size, as a press gives the keyboard to the element it lands on when that one tracks a focus handle.
+  const columnKeys = cx.focus_handle();
   const detailScroll = VirtualListScrollHandle.new();
   const colours = colourer(logError);
 
@@ -394,7 +412,36 @@ export const gitPanel = (cx) => {
       rows,
       tops: topsOf(heights),
     };
+    // A branch gone, or folded away, is chosen no more.
+    chosen = keptChoice(
+      chosen,
+      rows.filter(({ kind }) => kind !== "section").map(({ key }) => key),
+    );
     return true;
+  };
+
+  /** The column's rows that can be chosen together, by key, as it shows them: the branches, local and origin's. */
+  const choosable = () =>
+    laid.rows.filter(({ kind }) => CHOOSABLE.has(kind)).map(({ key }) => key);
+
+  /**
+   * The branches chosen together, local and origin's, as the column shows them; none while fewer than two are.
+   * @returns {Extract<GitTarget, { kind: typeof TARGET.branches }> | null}
+   */
+  const chosenBranches = () => {
+    const rows = laid.rows.filter(
+      ({ key, kind }) => CHOOSABLE.has(kind) && chosen.keys.includes(key),
+    );
+    if (rows.length < 2) return null;
+    return {
+      kind: TARGET.branches,
+      locals: rows.flatMap((row) =>
+        row.kind === "branch" ? [row.branch.name] : [],
+      ),
+      remotes: rows.flatMap((row) =>
+        row.kind === "remote" ? [row.ref.name] : [],
+      ),
+    };
   };
 
   /**
@@ -540,7 +587,7 @@ export const gitPanel = (cx) => {
           if (now?.repo !== graph.repo) {
             closeDetail();
             // Another repository's rows: a branch of the same name there is not the one clicked.
-            picked = "";
+            chosen = NO_CHOICE;
           }
           seen = look;
           nudge();
@@ -714,7 +761,8 @@ export const gitPanel = (cx) => {
   };
 
   /**
-   * A click in the column: a head folds its part, a branch goes to its commit in the graph.
+   * A click in the column: a head folds its part, a branch goes to its commit in the graph; with Shift or the primary
+   * key held, a branch is chosen with others instead (git-panel.js pickRow).
    * @param {Shown} shown
    * @param {string} key
    * @param {Context} cx
@@ -722,8 +770,16 @@ export const gitPanel = (cx) => {
   const columnClick = (shown, key, cx) => {
     const row = laid.rows.find((one) => one.key === key);
     if (row === undefined) return;
+    const pick = rowPick(held);
+    if (pick !== ROW_PICK.only && CHOOSABLE.has(row.kind)) {
+      chosen = pickRow(chosen, key, pick, choosable());
+      columnKeys.focus();
+      cx.notify();
+      return;
+    }
     // Lit, so the human sees what a click took, before a double click or a menu does anything with it.
-    if (row.kind !== "section") picked = key;
+    if (row.kind !== "section")
+      chosen = pickRow(chosen, key, ROW_PICK.only, []);
     if (row.kind === "section") {
       shutParts = new Set(shutParts);
       if (!shutParts.delete(row.part)) shutParts.add(row.part);
@@ -1191,7 +1247,7 @@ export const gitPanel = (cx) => {
             current: branch.name === shown.acting.branch,
             mark: aheadBehind(branch),
             name: branch.name,
-            picked: key === picked,
+            picked: chosen.keys.includes(key),
             remote: false,
             sessions:
               branch.worktree === null
@@ -1209,7 +1265,7 @@ export const gitPanel = (cx) => {
             current: false,
             mark: "",
             name: ref.name,
-            picked: key === picked,
+            picked: chosen.keys.includes(key),
             remote: true,
             sessions: [],
             worktree: null,
@@ -1223,7 +1279,7 @@ export const gitPanel = (cx) => {
           stashRow({
             busy: at,
             message: stash.message,
-            picked: key === picked,
+            picked: chosen.keys.includes(key),
             ref: stash.ref,
           }),
           COLUMN_ROW.item,
@@ -1263,18 +1319,34 @@ export const gitPanel = (cx) => {
         const target = row === undefined ? null : columnTarget(row);
         if (row === undefined || target === null) return;
         cx.stop_propagation();
+        const together =
+          CHOOSABLE.has(row.kind) && chosen.keys.includes(row.key)
+            ? chosenBranches()
+            : null;
+        if (together !== null) {
+          // So Esc still lets them go once the menu closes.
+          columnKeys.focus();
+          menu(shown, together, sessions.get(shown.acting.top) ?? []);
+          return;
+        }
         // Lit as the click lights it: the menu is for this one.
         if (row.kind !== "section") {
-          picked = row.key;
+          chosen = pickRow(chosen, row.key, ROW_PICK.only, []);
           cx.notify();
         }
         menu(shown, target, sessions.get(shown.acting.top) ?? []);
       })
       .on_mouse_down("left", (event, cx) => {
-        if (event.click_count !== DOUBLE_CLICK) return;
+        held = {
+          primary: primaryHeld(event.modifiers, platformNow()),
+          shift: event.modifiers.shift,
+        };
+        // A quick second click that chooses a branch, or lets it go, is no double click.
+        if (event.click_count !== DOUBLE_CLICK || held.primary || held.shift)
+          return;
         const row = columnRowAt(event);
         if (row !== undefined && row.kind !== "section") {
-          picked = row.key;
+          chosen = pickRow(chosen, row.key, ROW_PICK.only, []);
           cx.notify();
         }
         const target = row === undefined ? null : columnTarget(row);
@@ -1287,6 +1359,20 @@ export const gitPanel = (cx) => {
             ),
           );
       })
+      .child(
+        div()
+          .id("git-column-keys")
+          .absolute()
+          .w(0)
+          .h(0)
+          .track_focus(columnKeys)
+          .on_key_down((event, cx) => {
+            if (event.key !== "escape" || chosen.keys.length < 2) return;
+            chosen = NO_CHOICE;
+            cx.stop_propagation();
+            cx.notify();
+          }),
+      )
       .child(
         v_virtual_list(
           LIST.column,
@@ -1696,6 +1782,7 @@ export const gitPanel = (cx) => {
       syncing?.cancel();
       graphScroll.release();
       columnScroll.release();
+      columnKeys.release();
       detailScroll.release();
       search.release();
       sessionSearch.release();
