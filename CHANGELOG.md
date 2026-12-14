@@ -33,6 +33,7 @@ All notable changes to this project are documented here. The format follows
 ### Fixed
 
 - Start work starts the work with Ctrl+↵ on Linux and Windows, and its button says so, where it took ⌘↵, which there is the Windows key.
+- Start work's Where, Flow and `Start the dev servers` go onto the next line, each whole, when its column is too narrow for them, where they ran over the preview.
 - Changes and a commit's diff in the Git panel draw a file whose type changed, such as a file turned into a link, where the list went blank while it was in view: git shows it twice, gone and back, and the two rows shared one key.
 - A checkout unfolded in Changes no longer stays on `reading its changes…` for good: an error while the panel reads its diffs is logged and the next read goes ahead, where before it stopped every read until the app restarted, and a checkout left with no read while the panel shows is read on the panel's next look, within half a second.
 - Changes and a commit's diff in the Git panel show diffs of any size, where a checkout or a commit with a big diff broke them: a file with more than 1,000 diff lines starts folded, with a note under its header that says so, until it is unfolded by hand; and past 9,000 rows a list ends in a note that tells how many rows it left out, and to fold files (or checkouts, in Changes) to see the rest.
