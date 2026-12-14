@@ -1,10 +1,11 @@
-// The Git panel's menu, opened by a right click on a commit, a branch, origin's branch, a stash, the head of the local
-// branches or a file in conflict: only what applies there (git-panel.js menuItems). An operation leaves an order the
-// panel runs, or first the question it asks when there is no undo (roles/git-ask.js); a new branch or tag, a branch's
-// new name and origin's branch it follows ask their name there too. The rest happens here: showing the space of the
-// checkout that has a branch open, a new worktree on a branch, a worktree removed through the forge's own Remove worktree
-// dialog, a file in conflict opened in the IDE or an editor. A double click in the panel's column or its graph does what
-// its checkout item does (performGitAction). ↑ and ↓ move, Enter runs, Esc closes.
+// The Git panel's menu, opened by a right click on a commit, a branch, origin's branch, branches chosen together, a
+// stash, the head of the local branches or a file in conflict: only what applies there (git-panel.js menuItems). An
+// operation leaves an order the panel runs, or first the question it asks when there is no undo (roles/git-ask.js); a
+// new branch or tag, a branch's new name and origin's branch it follows ask their name there too. The rest happens
+// here: showing the space of the checkout that has a branch open, a new worktree on a branch, a worktree removed
+// through the forge's own Remove worktree dialog, a file in conflict opened in the IDE or an editor. A double click in
+// the panel's column or its graph does what its checkout item does (performGitAction). ↑ and ↓ move, Enter runs, Esc
+// closes.
 // biome-ignore lint/style/useNodejsImportProtocol: the herdr runtime names its module "crypto", not "node:crypto"
 import { randomUUID } from "crypto";
 import { h_flex, v_flex } from "gpui-base";
@@ -151,8 +152,8 @@ const removeWorktreeAt = (repo, top) => {
 
 /** What an action does, by its kind, in a repository. @type {{ readonly [K in ActionKind]: (action: GitActionFields[K], repo: string) => Promise<void> | void }} */
 const ACT = {
-  [ACTION.command]: ({ ask, command, on }, repo) => {
-    const order = { ...command, id: randomUUID(), on, repo };
+  [ACTION.command]: ({ ask, command, more = [], on }, repo) => {
+    const order = { ...command, id: randomUUID(), more, on, repo };
     if (ask === null) pushOrder(order);
     else openGitAsk({ ask, kind: "confirm", order });
   },

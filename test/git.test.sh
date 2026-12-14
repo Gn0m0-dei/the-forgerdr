@@ -276,6 +276,123 @@ expect "and deletes none of them" "gone-3 not-merged" \
   "$(git branch --format='%(refname:short)' --list 'gone-3' 'not-merged' | tr '\n' ' ' | sed 's/ $//')"
 git branch -q -D gone-3 not-merged elsewhere
 
+# Several branches at once, from a selection of the panel's column: each one at the commit it was shown at.
+gone() { status_of git rev-parse --verify -q "refs/heads/$1"; }
+on_origin() { status_of git --git-dir="$origin" rev-parse --verify -q "refs/heads/$1"; }
+sha_of() { git rev-parse "$1"; }
+git branch -q bulk-1
+git switch -q -c bulk-2 && commit bulk-2 bulk.txt && git switch -q main
+git branch -q bulk-3 && git worktree add -q "$sandbox/ops-bulk-3" bulk-3
+git branch -q bulk-4 && bulk_4_shown="$(sha_of bulk-4)"
+git switch -q bulk-4 && commit bulk-4-later bulk.txt && git switch -q main
+git switch -q -c bulk-5 && commit bulk-5 bulk.txt && git push -q -u origin bulk-5 2>/dev/null && git switch -q main
+git branch -q bulk-6 && git worktree add -q "$sandbox/ops-bulk-6" bulk-6 && echo dirty > "$sandbox/ops-bulk-6/dirty.txt"
+said="$(git_ run "$ops" delete-branches refs/heads/bulk-1 "$(sha_of bulk-1)" refs/heads/bulk-2 "$(sha_of bulk-2)" \
+  refs/heads/bulk-3 "$(sha_of bulk-3)" refs/heads/bulk-4 "$bulk_4_shown" refs/heads/main "$(sha_of main)" \
+  refs/heads/bulk-5 "$(sha_of bulk-5)" refs/remotes/origin/bulk-5 "$(sha_of origin/bulk-5)" \
+  refs/heads/bulk-6 "$(sha_of bulk-6)" 2>&1 >/dev/null)" || true
+expect "delete-branches deletes each branch still at the commit shown, unpushed ones too, by force" "1 1 1" \
+  "$(gone bulk-1) $(gone bulk-2) $(gone bulk-5)"
+expect "removing first the worktree that has one open" "no 1" "$(exists "$sandbox/ops-bulk-3") $(gone bulk-3)"
+expect "and origin's branch named, in the same go" 1 "$(on_origin bulk-5)"
+expect "it goes on past those it cannot delete, which stay" "0 0 0 yes" \
+  "$(gone bulk-4) $(gone main) $(gone bulk-6) $(exists "$sandbox/ops-bulk-6")"
+expect "and says which and why, one a line, after what it did" "3 of 8 not deleted:|bulk-4: changed since it was shown" \
+  "$(printf '%s\n' "$said" | sed -n '1p;/bulk-4/p' | sed 's/^\t//' | sed 's/: look again$//' | paste -sd'|' -)"
+expect "the branch open in the checkout acted in among them" 1 "$(printf '%s\n' "$said" | grep -c '^	main: ')"
+expect "and the one whose worktree has uncommitted work" 1 "$(printf '%s\n' "$said" | grep -c '^	bulk-6: ')"
+expect "failing as a whole" 1 "$(status_of git_ run "$ops" delete-branches refs/heads/bulk-4 "$bulk_4_shown")"
+rm "$sandbox/ops-bulk-6/dirty.txt"
+git switch -q -c bulk-7 && commit bulk-7 bulk.txt && git push -q -u origin bulk-7 2>/dev/null && git switch -q main
+bulk_7_seen="$(sha_of origin/bulk-7)"
+(cd "$other" && git fetch -q && git switch -q bulk-7 && commit bulk-7-theirs theirs.txt && git push -q origin bulk-7)
+said="$(git_ run "$ops" delete-branches refs/remotes/origin/bulk-7 "$bulk_7_seen" 2>&1 >/dev/null)" && deleted=0 ||
+  deleted=$?
+expect "origin's branch goes only while origin has the commit it was shown at" \
+  "1|origin/bulk-7: origin has commits since it was shown: look again" "$deleted|$(printf '%s\n' "$said" | sed -n '2s/^\t//p')"
+expect "so another's push since then stays there" 0 "$(on_origin bulk-7)"
+op "$ops" delete-branches refs/heads/bulk-4 "$(sha_of bulk-4)" refs/heads/bulk-6 "$(sha_of bulk-6)" \
+  refs/heads/bulk-7 "$(sha_of bulk-7)"
+expect "and when every one goes, it succeeds" "1 1 1 no" \
+  "$(gone bulk-4) $(gone bulk-6) $(gone bulk-7) $(exists "$sandbox/ops-bulk-6")"
+git push -q origin main:refs/heads/bulk-8 main:refs/heads/bulk-9 2>/dev/null && git fetch -q origin
+bulk_8_seen="$(sha_of origin/bulk-8)"
+git --git-dir="$origin" update-ref -d refs/heads/bulk-8
+git update-ref refs/heads/-r HEAD
+expect "a branch gone already, here or from origin, counts as deleted; one named like an option goes as a name" "0 1 1" \
+  "$(status_of git_ run "$ops" delete-branches refs/heads/never "$first_sha" refs/remotes/origin/bulk-8 "$bulk_8_seen" \
+    refs/remotes/origin/bulk-9 "$(sha_of origin/bulk-9)" refs/heads/-r "$(sha_of main)") $(on_origin bulk-9) $(gone -r)"
+expect "and origin's branch gone already leaves the column too" "1 1" \
+  "$(status_of git rev-parse --verify -q refs/remotes/origin/bulk-8) $(status_of git rev-parse --verify -q refs/remotes/origin/bulk-9)"
+git worktree add -q -b side "$sandbox/ops-side" main
+said="$(git_ run "$sandbox/ops-side" delete-branches refs/heads/main "$(sha_of main)" 2>&1 >/dev/null)" || true
+expect "acting in a linked worktree, the main checkout's branch stays, saying so" "0|main: open in the main checkout," \
+  "$(gone main)|$(printf '%s\n' "$said" | sed -n '2s/^\t//p' | cut -d' ' -f1-6)"
+op "$ops" delete-branches refs/heads/side "$(sha_of side)"
+expect "a branch and no commit is refused" 1 "$(status_of git_ run "$ops" delete-branches refs/heads/main)"
+expect "so is a ref that is no branch, here or origin's" 1 \
+  "$(status_of git_ run "$ops" delete-branches refs/tags/v2 "$first_sha")"
+expect "and one that reads as an option" 1 "$(status_of git_ run "$ops" delete-branches --all "$first_sha")"
+
+git switch -q -c push-1 && commit push-1 push.txt
+git switch -q -c push-2 && commit push-2 push.txt
+git switch -q -c push-3 && commit push-3 push.txt && git push -q -u origin push-3 2>/dev/null
+(cd "$other" && git fetch -q && git switch -q push-3 && commit push-3-theirs theirs.txt && git push -q origin push-3)
+git commit -q --amend -m "push-3 again"
+git switch -q main
+said="$(git_ run "$ops" push-branches push-1 push-2 push-3 2>&1 >/dev/null)" && pushed=0 || pushed=$?
+expect "push-branches sends every branch it can in one push, each setting its own upstream" \
+  "$(sha_of push-1) $(sha_of push-2) origin/push-1 origin/push-2" \
+  "$(git --git-dir="$origin" rev-parse push-1 push-2 | tr '\n' ' ')$(git rev-parse --abbrev-ref 'push-1@{upstream}' 'push-2@{upstream}' | tr '\n' ' ' | sed 's/ $//')"
+expect "a rejected one stays as origin has it, and fails the whole" "$(cd "$other" && git rev-parse push-3) 1" \
+  "$(git --git-dir="$origin" rev-parse push-3) $pushed"
+expect "saying which and why, one a line" "1 of 3 not pushed:|push-3: origin has commits it lacks: pull or rebase it first" \
+  "$(printf '%s\n' "$said" | sed -n '1p;/push-3/p' | sed 's/^\t//' | paste -sd'|' -)"
+expect "a name read as a forced push is refused" 1 "$(status_of git_ run "$ops" push-branches push-1 +push-2)"
+op "$ops" push-branches push-1 push-2
+expect "and branches origin has already succeed" 0 "$(status_of git_ run "$ops" push-branches push-1 push-2)"
+git switch -q -c push-4 && commit push-4 push.txt && git switch -q main
+said="$(git_ run "$ops" push-branches push-4 nope 2>&1 >/dev/null)" || true
+expect "a branch gone here since it was shown stops none of the others" \
+  "$(sha_of push-4)|1 of 2 not pushed:|nope: no such branch here any more" \
+  "$(git --git-dir="$origin" rev-parse push-4)|$(printf '%s\n' "$said" | sed 's/^\t//' | paste -sd'|' -)"
+git remote set-url origin "$sandbox/nowhere.git"
+expect "when origin cannot be reached, each branch says so" "1 1" \
+  "$(git_ run "$ops" push-branches push-4 2>&1 | grep -c '^	push-4: .*does not appear to be a git repository') $(
+    git_ run "$ops" delete-branches refs/remotes/origin/push-4 "$(sha_of push-4)" 2>&1 |
+      grep -c '^	origin/push-4: .*does not appear to be a git repository')"
+git remote set-url origin "$origin"
+git branch -q -D push-1 push-2 push-3 push-4
+
+(cd "$other" && git switch -q main && commit main-ahead theirs.txt && git push -q origin main)
+git fetch -q origin
+git branch -q --track pull-1 origin/main && git branch -q -f pull-1 origin/main~1
+git branch -q --track pull-2 origin/main && git branch -q -f pull-2 origin/main~1
+git worktree add -q "$sandbox/ops-pull-2" pull-2
+git branch -q --no-track pull-3 origin/main~1
+said="$(git_ run "$ops" pull-branches pull-1 pull-2 pull-3 2>&1 >/dev/null)" && pulled=0 || pulled=$?
+expect "pull-branches fast-forwards a branch open nowhere, and pulls one in the worktree that has it open" \
+  "$(git rev-parse origin/main) $(git rev-parse origin/main)" "$(sha_of pull-1) $(cd "$sandbox/ops-pull-2" && sha_of HEAD)"
+expect "going on past one it cannot pull, which fails the whole" "1 $(git rev-parse origin/main~1)" "$pulled $(sha_of pull-3)"
+expect "saying which, one a line" "1 of 3 not pulled:|pull-3: follows no branch of origin" \
+  "$(printf '%s\n' "$said" | sed -n '1p;/pull-3/p' | sed 's/^\t//' | paste -sd'|' -)"
+op "$ops" pull-branches pull-1 pull-2
+expect "and when every one is pulled, it succeeds" 0 "$(status_of git_ run "$ops" pull-branches pull-1 pull-2)"
+op "$ops" delete-branches refs/heads/pull-2 "$(sha_of pull-2)"
+expect "a branch open in a linked worktree goes with it, the worktree first" "no 1" \
+  "$(exists "$sandbox/ops-pull-2") $(gone pull-2)"
+git worktree add -q -b pull-4 "$sandbox/ops-pull-4" origin/main~1
+git -C "$sandbox/ops-pull-4" branch -q --set-upstream-to=origin/main
+(cd "$sandbox/ops-pull-4" && commit mine theirs.txt)
+git config pull.rebase false
+expect "a pull that stops on conflicts says so" 1 \
+  "$(git_ run "$ops" pull-branches pull-4 2>&1 | grep -c '^	pull-4: CONFLICT (.*): Merge conflict in theirs.txt; Automatic merge failed; fix')"
+git config --unset pull.rebase
+git -C "$sandbox/ops-pull-4" merge --abort
+op "$ops" delete-branches refs/heads/pull-4 "$(sha_of pull-4)"
+git branch -q -D pull-1 pull-3
+git merge -q --ff-only origin/main
+
 git switch -q -c pick
 commit picked picked.txt
 picked="$(git rev-parse HEAD)"
@@ -362,7 +479,7 @@ real_git="$(command -v git)"
 cat > "$sandbox/bin/git" <<EOF
 #!/usr/bin/env bash
 case " \$* " in
-  *" fetch "*|*" push "*) printf '%s\n' "\${GIT_TERMINAL_PROMPT:-unset}" > "$sandbox/prompt"
+  *" fetch "*|*" push "*|*" ls-remote "*) printf '%s\n' "\${GIT_TERMINAL_PROMPT:-unset}" > "$sandbox/prompt"
     echo "fatal: could not read Username for 'https://example.invalid': terminal prompts disabled" >&2; exit 128 ;;
 esac
 exec "$real_git" "\$@"
@@ -371,6 +488,14 @@ chmod +x "$sandbox/bin/git"
 expect "a fetch that needs credentials exits 3" 3 "$(PATH="$sandbox/bin:$PATH" status_of git_ fetch "$ops")"
 expect "with git told never to ask" 0 "$(cat "$sandbox/prompt")"
 expect "so does a push" 3 "$(PATH="$sandbox/bin:$PATH" status_of git_ run "$ops" push main)"
+git push -q origin main:refs/heads/asked 2>/dev/null && git fetch -q origin && git branch -q --track asked origin/asked
+expect "and several branches' push, delete from origin and pull, with git's words" "3 3 3 1" \
+  "$(PATH="$sandbox/bin:$PATH" status_of git_ run "$ops" push-branches main) $(
+    PATH="$sandbox/bin:$PATH" status_of git_ run "$ops" delete-branches refs/remotes/origin/asked "$(sha_of origin/asked)") $(
+    PATH="$sandbox/bin:$PATH" status_of git_ run "$ops" pull-branches asked) $(
+    PATH="$sandbox/bin:$PATH" git_ run "$ops" pull-branches asked 2>&1 | grep -c 'could not read Username')"
+expect "leaving origin's branch there" 0 "$(on_origin asked)"
+git branch -q -D asked && git push -q origin :refs/heads/asked 2>/dev/null
 PATH="$sandbox/bin:$PATH" FORGE_GIT_PROMPT=1 status_of git_ fetch "$ops" >/dev/null
 expect "in a terminal, git may ask" unset "$(cat "$sandbox/prompt")"
 
