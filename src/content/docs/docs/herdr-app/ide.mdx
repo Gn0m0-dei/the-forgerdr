@@ -43,7 +43,7 @@ Go to definition and types come from a language server for each language. The ID
 | Bash | a `.sh` file at the root or in `bin/` | `bash-language-server` | `npm install -g bash-language-server` |
 
 - **Nothing is installed without a click.** Each server has an `INSTALL` button that runs its command in a new tab, in your home folder, where the IDE looks for the servers. When the program that command needs (npm, go, rustup) is missing too, the notice names it instead.
-- `Check again` looks once the install is done, as showing the panel again does.
+- `Check again` looks once the install is done, as showing the panel again does. Once a server is there, ttt starts it for its files: TypeScript and JavaScript, Python, Go, Rust, Dockerfiles, and `.sh` and `.bash` files.
 - Its ✕ hides what it lists for that checkout; a server it did not list shows again.
 - TypeScript 6 on purpose: TypeScript 7 dropped the tsserver the language server runs. TypeScript's, Rust's and Bash's servers must also answer `--version`, so rustup's `rust-analyzer` without its component counts as missing.
 
@@ -53,7 +53,9 @@ ttt is a piece of the [installer](../../getting-started/install/), and the IDE n
 
 ## Its own profile
 
-ttt runs with a profile of forgerdr's own, in `~/.config/forgerdr/ttt`: the forge-night theme, no menu bar, icons, and its Changes tab last. **Your `~/.config/ttt` is never touched.** The profile is part of forgerdr's look: [`bin/forge-herdr-install.sh`](../../reference/scripts/#the-apps-look) installs and updates it with the rest, and `--remove` takes it away.
+ttt runs with a profile of forgerdr's own, in `~/.config/forgerdr/ttt`: the forge-night theme, no menu bar, icons, its Changes tab last, showing a file's changes as one unified diff. **Your `~/.config/ttt` is never touched.** The profile is part of forgerdr's look: [`bin/forge-herdr-install.sh`](../../reference/scripts/#the-apps-look) installs and updates it with the rest, and `--remove` takes it away.
+
+An update merges a new version of the profile's settings into yours once you have changed them, by hand or through ttt: a value you changed stays yours, one you left as forgerdr shipped it follows the new version, and a new one arrives.
 
 ## Open in Zed or VS Code
 

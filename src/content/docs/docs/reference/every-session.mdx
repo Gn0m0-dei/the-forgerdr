@@ -9,7 +9,7 @@ description: The rules every session loads, the hooks that guard and record it, 
 
 | Rule file | What it fixes |
 |---|---|
-| `rules/standards.md` | English in the repository, your language in the chat and in comments, zero AI attribution, typing, style, error handling, everything you must answer asked as a question with options, git and pull request conventions |
+| `rules/standards.md` | English in the repository, your language in the chat and in comments, zero AI attribution, code comments only where they are needed and always current, typing, style, error handling, everything you must answer asked as a question with options, git and pull request conventions |
 | `rules/communication.md` | Terse replies, the verdict first, full prose only where clarity needs it (warnings, drafts, review findings) |
 | `rules/build.md` | The lazy ladder: nothing → reuse → standard library → platform → installed dependency → one line → minimal code |
 | `rules/memory.md` | When to search, when to save, what to save, how to close a session |
@@ -40,6 +40,7 @@ A parent folder gives its skills to its repositories when it carries its own `.c
 | Hook | What it does |
 |---|---|
 | `guard-bash.sh` | Refuses, before they run, the commands the standards forbid: a branch created tracking the shared base, `git reset --hard` or `--mixed`, a force push, `pkill -f` and `killall`, `git worktree remove` inside the herdr app, and a commit or pull request that attributes the work to AI (a whole-line trailer or badge is stripped instead and the command runs clean). |
+| `comment-check.sh` | After every Write, Edit or MultiEdit, tells the agent of each comment it just added that repeats the code below it or is commented-out code, and of a comment left in place above code it changed, so it removes or updates it in the same edit. It only warns, never blocks. |
 | `scrub-unicode.sh` | Removes invisible Unicode (zero-width, bidi controls, tag characters, stray BOMs) from every file the agent writes, and reports the exotic spaces it leaves alone. |
 | `graph-augment.sh` | Adds code-graph context to every Grep and Glob. |
 | `inbox.sh` | Puts Claude Code's permission dialogs, questions and plans in the app's [inbox](../../herdr-app/inbox/) as well, and sends back once a turn whose final message asks a question typed in the chat. Outside the app it does nothing. |
