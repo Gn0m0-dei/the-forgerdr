@@ -515,46 +515,64 @@ export const start = (cx) => {
       );
 
     // GPUI elements are single-use: each piece below is built anew where it goes.
-    const wayRow = () =>
+    /** A label and its setting, kept together on one line. @param {string} label @param {NativeElement} piece */
+    const labelled = (label, piece) =>
       h_flex()
+        .flex_none()
         .items_center()
         .gap(10)
-        .child(fieldLabel("Where"))
+        .child(fieldLabel(label))
+        .child(piece);
+    // Each setting goes whole onto the next line when the column is too narrow for the row, never over the preview.
+    const wayRow = () =>
+      h_flex()
+        .flex_wrap()
+        .items_center()
+        .gap_x(28)
+        .gap_y(10)
         .child(
-          setting(
-            "start-where",
-            [
-              { label: "Here", value: /** @type {Way["where"]} */ ("here") },
-              {
-                label: "In worktrees",
-                value: /** @type {Way["where"]} */ ("worktrees"),
+          labelled(
+            "Where",
+            setting(
+              "start-where",
+              [
+                { label: "Here", value: /** @type {Way["where"]} */ ("here") },
+                {
+                  label: "In worktrees",
+                  value: /** @type {Way["where"]} */ ("worktrees"),
+                },
+              ],
+              way.where,
+              (where) => {
+                way = { ...way, where };
               },
-            ],
-            way.where,
-            (where) => {
-              way = { ...way, where };
-            },
+            ),
           ),
         )
-        .child(div().w(8))
-        .child(fieldLabel("Flow"))
         .child(
-          setting(
-            "start-flow",
-            [
-              { label: "Manual", value: /** @type {Way["flow"]} */ ("manual") },
-              { label: "Auto", value: /** @type {Way["flow"]} */ ("auto") },
-            ],
-            way.flow,
-            (flow) => {
-              way = { ...way, flow };
-            },
+          labelled(
+            "Flow",
+            setting(
+              "start-flow",
+              [
+                {
+                  label: "Manual",
+                  value: /** @type {Way["flow"]} */ ("manual"),
+                },
+                { label: "Auto", value: /** @type {Way["flow"]} */ ("auto") },
+              ],
+              way.flow,
+              (flow) => {
+                way = { ...way, flow };
+              },
+            ),
           ),
         )
         .when(way.where === "worktrees", (el) =>
-          el.child(div().w(8)).child(
+          el.child(
             control(
               h_flex()
+                .flex_none()
                 .items_center()
                 .gap(8)
                 .child(checkBox(way.dev))
