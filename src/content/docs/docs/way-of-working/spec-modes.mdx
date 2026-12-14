@@ -16,6 +16,15 @@ The mode also decides what `workitem` and `worktree` take as an item and how its
 - In `azure`, branches follow azdospec's naming, so `/azdo:apply` works on the branch the forgerdr created instead of opening its own.
 - In `openspec`, a work item's change is named `<id>-<slug>` and links the item; a bug that only restores specified behaviour creates no change.
 
+## Setting up OpenSpec
+
+forgerdr is OpenSpec's Claude integration, so a repository is set up with `openspec init --tools none`: `/forgerdr:mode` asks which repository keeps the specs when it sets `openspec`, and Start work's OpenSpec tab offers `Init OpenSpec in <repo>`. It never switches a branch; commit the new `openspec/` on the repository's base branch.
+
+forgerdr also tells what in a folder keeps OpenSpec from working with it, once, in the first reply of a new conversation, with each fix:
+
+- OpenSpec's own Claude integration (`.claude/skills/openspec-*`, `.claude/commands/opsx/`), whose skills and commands compete with forgerdr's spec flow; `/forgerdr:setup` removes it on a yes;
+- in the `openspec` mode, an `openspec/` in a folder that is no repository, which nothing commits, and an `openspec/` git ignores, where the change archived at ship would never reach the pull request; `/forgerdr:ship` proposes a store instead.
+
 ## A backlog in another organization
 
 The backlog may live in another Azure DevOps organization than the code, as when one company hosts the repository and another runs the backlog. Nothing links across organizations, and a `#<id>` in a commit would link the item with that id in the repository's organization. So such an item is named `EXT-<id>` in everything that stays in the repository: the branch (`feature/EXT-1234-login-button`), the commit footer (`Refs: EXT-1234`) and the pull request title, never with a link or a backlog URL. Where the backlog is lives in the clone's `.git/config` (`azdospec.organization`, `azdospec.project`), shared with azdospec and never committed.

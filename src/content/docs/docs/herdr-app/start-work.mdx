@@ -16,9 +16,13 @@ What it offers depends on the mode:
 | Mode | What you start |
 |---|---|
 | Chat | what you want to work on, ideas queued to start together |
-| GitHub, GitLab | issues by URL or `#12`, a number completed with the backlog |
-| Azure DevOps | work items by URL or id, an id completed with the backlog |
+| GitHub, GitLab | issues by URL or `#12`, a number completed with the backlog, one a field |
+| Azure DevOps | work items by URL or id, an id completed with the backlog, one a field |
 | OpenSpec | its changes to tick, and new changes to spec, each a spec session in the main checkout |
+
+Items go one a field, as pull requests do in Review: `+ Add another` opens a field last, and `Enter`, or a space or `|` typed after an item, opens the next one right after it. A ✕ drops a field. Several items pasted into one field (separated by spaces, lines or `|`, as `#12 | #15`) go a field each.
+
+A repository with no OpenSpec yet says so in the OpenSpec tab, with an `Init OpenSpec in <repo>` button that runs `openspec init --tools none` there; commit the new `openspec/` on the repository's base branch. It never switches a branch: a repository off its base branch, with uncommitted changes or with an `openspec/` already is refused, with what to do.
 
 Then:
 
@@ -27,7 +31,7 @@ Then:
 - **Review**, the same in every mode: pull request URLs of GitHub, GitLab or Azure DevOps, a field each, each opened in a tab beside its [review view](../reviews/).
 - **Security**, the same in every mode: audits one of the forge's checkouts or worktrees, in a [security view](../security-view/) of its own.
 
-A preview says what each line starts and skips what it cannot, saying why; `Cmd+Enter` starts it all.
+A preview says what each line starts and skips what it cannot, saying why; `⌘+Enter` (`Ctrl+Enter` on Linux and Windows) starts it all.
 
 From a [parent folder of repositories](../../way-of-working/parent-folders/#start-work-from-the-folder) it takes the work of any of them: the issues of every repository on GitHub and GitLab, the OpenSpec changes of each one, and work items of a backlog that may be in another Azure DevOps organization than the code. Index the forge first, so the sessions it starts in a repository take the folder's mode and backlog.
 

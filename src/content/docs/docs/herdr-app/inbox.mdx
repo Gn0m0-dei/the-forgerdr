@@ -14,16 +14,21 @@ The inbox is a drawer at the right that `INBOX` (or `forgerdr.inbox`) opens and 
 | Card | What it shows | Your answer |
 |---|---|---|
 | Permission | every field of what the tool runs, whole (a file's new content, an edit's old and new text, a command's flags), and why | `Allow once`, `Deny with reason` |
-| Question | its options (several on a multi-select one, a draft beside the one picked when it carries one) and an answer of your own | `Answer` |
+| Question | its options (several on a multi-select one, a draft beside the one picked when it carries one) and, after them, an `Other…` row for an answer of your own | `Answer` |
 | Gate | a question headed `Gate commit`, `Gate push`, `Gate PR`, `Gate comment`, `Gate state` or `Gate item`, with its draft | `Stamp` |
 | Plan | the plan as plain text, with the mode its session takes after it | `Approve plan`, `Revise` with what to change |
 | An agent waiting | an agent waiting in its pane with nothing the inbox can answer | the card takes you to its pane |
 
-Each card shows the gnome and the name of the forge it comes from, then the branch and the session, and how long it has waited. `Discuss` takes you to its pane and leaves the decision open.
+Each card shows the gnome and the name of the forge it comes from, then the branch and the session, and how long it has waited.
+
+- **`Discuss`** hands the request back to its session to talk it over: the session picks no option, goes no further and asks in its chat what you want to discuss, and the inbox takes you to its pane. The card goes, with no stamp.
+- **`Go to session`** takes you to its pane and leaves the card waiting.
 
 ## Answering a card
 
-It is all clicks. The card open stays open when a newer one comes, and a click approves only once it has been open half a second, counted again each time the drawer opens, so a double click, a card that moved or a drawer just opened never approves one you did not see.
+It is all clicks. Each question of a card, a gate's too, ends in an `Other…` row: a click opens a field right under it, for that question, and `Enter` or `Keep it` keeps what you typed. The row then reads `Other: <your answer>` and shows chosen, in place of the options picked for that question; an option picked afterwards replaces it, so what shows chosen is what is sent.
+
+The card open stays open when a newer one comes, and a click approves only once it has been open half a second, counted again each time the drawer opens, so a double click, a card that moved or a drawer just opened never approves one you did not see.
 
 ## The stamp
 

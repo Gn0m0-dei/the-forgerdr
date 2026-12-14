@@ -13,6 +13,8 @@ pnpm typecheck:herdr  # the forgerdr mod against the type files the herdr app wr
 
 The fan-out scripts and the agent dispatch are also exercised by hand inside the herdr app: `--no-agent` creates the topology without starting agents, and `FORGE_CLAUDE_ARGS="--plugin-dir $PWD"` makes the agents load the checkout. Say in the pull request what you ran. [CONTRIBUTING.md](https://github.com/Gn0m0-dei/the-forgerdr/blob/main/CONTRIBUTING.md) has the rest.
 
+Inside the app, the mod writes every error it catches to `~/.local/state/forgerdr/mod.log`, which keeps the last 500: the first place to look when a view misbehaves.
+
 ## The mod's kit and pixel art
 
 The mod draws with a kit of the design's pieces (`herdr/mods/forgerdr/kit/`: chips, key buttons, tabs, tree rows, pane headers, meters, the empty state, the toast) and the design's pixel art: 12×12 icons in one ink, gnome heads in parts (hat, face by eyes and mood, beard, accessory) and golems, as SVG layers under `img/`.

@@ -17,20 +17,44 @@ The switch carries **how many files the forge changed**, with the panel shut, an
 
 - **A head per repository.** A [parent folder of repositories](../../way-of-working/parent-folders/) shows every one of them; any other forge, its own.
 - **A head per checkout** under it: the main checkout, each worktree wherever it lives, and a git submodule that holds changes, under the checkout that holds it. The checkout of the space on show starts unfolded; the others wait folded, and are not read until you open them. Its `+` and `−` unfold and fold all its files at once.
-- **A head per file**, with what it adds and removes and how many comments it carries. Every file starts open, its lines numbered on both sides, so a whole change reads in one scroll.
+- **A head per file**, with what it adds and removes, how many comments it carries, and an `IDE` button that opens the file in the [IDE panel](../ide/), in the checkout of the change (none on a deleted, binary or submodule entry). A long path is cut short at its start, so the file's name stays in view; the pointer over it shows the whole path. Every file starts open, its lines numbered on both sides, so a whole change reads in one scroll; a file with more than 1,000 diff lines starts folded, with a note that says so, until you unfold it.
+- **The code is coloured by its syntax**, in the IDE theme's colours: JavaScript, TypeScript, Python, Go, Rust, Bash, CSS, HTML, XML and SVG, JSON, YAML, Markdown and Dockerfiles. A hunk draws plain for a moment until its colours are ready, those on screen first; a file in any other language, and a line longer than 1,000 characters, stay plain.
 - **A line longer than the view** scrolls sideways: a sideways swipe on a trackpad, or the wheel with `Shift` held, over a file's lines moves that file's code, its line numbers staying in place. Each file keeps where you left it.
 
 While you scroll, the heads of what shows at the top **stay pinned** over the list: the repository, the checkout and the file you are reading. A click on a pinned head folds it without scrolling back, and the list stays where it was.
+
+Past 9,000 rows the list ends in a note that tells how many rows it left out: fold files or checkouts to see the rest.
 
 The panel follows the files as they change, so an agent's edit shows by itself; a fetch, which writes only under `.git`, does not make it read the forge again. A file git cannot read (no permission, a pipe, a folder with a repository of its own) is named at the top of its checkout, and hides no other.
 
 ## Comments, as on a pull request
 
-- The pointer over a line shows a `+`; a click opens a field of several lines under it, and `Save` keeps the comment under its line.
+- The pointer over a line shows a `+`; a click on it, or on the line's code, opens a field of several lines under it. `Shift+Enter` starts a new line; `Enter` or `Save` keeps the comment under its line.
 - A click on a comment opens its words again; its ✕ discards it.
 - A comment is yours as written, and nothing reads meaning into it: "this loop reads badly, do it another way" is a comment.
 - Comments are **kept on disk**, each in the forge it was written in, through the panel shutting, another space on show and the app restarting. They go only when you send them or discard them. Their folder, `~/.local/state/forgerdr/changes`, is yours alone, since they quote lines of code.
 - A comment whose line is gone from the diff shows as outdated, and is still sent.
+
+## Throw changes away
+
+A right click, or the red discard button, throws away what you point at; nothing goes without asking first.
+
+- **A file**: a right click on its head takes all of its changes, staged or not. A new file is deleted, a deleted one comes back, and a binary file goes whole.
+- **A hunk**: a right click on its head or on any of its lines takes that hunk alone; the file's other changes stay.
+- **Lines**: the pointer over a changed line shows a discard button right after the comment's `+`, and it stays in view while you write a comment on that line. A click on it throws that line away, or all the lines chosen when it is one of them.
+
+To choose lines, as in a list of files:
+
+- A click on a line's **numbers** chooses that line alone.
+- `Shift`+click chooses the lines from the last one clicked without `Shift` to this one, across the file's hunks.
+- `⌘`+click (`Ctrl`+click on Linux and Windows) takes a line in or out.
+- The chosen lines' numbers are lit. A right click on one of them, or `Delete` or `Backspace`, throws them all away; `Esc`, or a click on a line's code, lets them go.
+
+An added line chosen goes, a removed one comes back, and the rest of the file stays. Context lines are never chosen, nor the lines of a deleted file.
+
+The question is the [Git panel's](../git/): it names the file, the hunk or the lines by side and number (`old line 12, new lines 12–14`), says a copy is kept first, and names the AI session at work in that checkout, without stopping the discard. `Esc` and `Cancel` leave everything as it was, and `Enter` never says yes. A file the IDE holds unsaved is refused until you save or close it there.
+
+Before anything goes, a folder of its own under `~/.local/state/forgerdr/changes/discarded/`, yours alone, keeps the file as it was and the patch that went, which `git apply` takes back. When any of it cannot be kept, nothing is thrown away. Once done, the panel's head says where the copy went. Some changes are refused, with what to do instead: a submodule's entry in its superproject, a hunk or lines of a file staged in part, the lines of a link, and a hunk the panel shows cut short.
 
 ## Send them to a session
 

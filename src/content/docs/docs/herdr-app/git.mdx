@@ -14,9 +14,9 @@ The panel opens **in the panes' place**, since a graph beside its branches needs
 ## The graph
 
 - **Every branch at once:** the commits of your local branches, of origin's and of the tags, newest first, each branch in a lane of its colour, the merges drawn where they join. A checkout with no branch on (a rebase midway) shows its commits too. Nothing else is drawn: not the stash, not a review round's snapshots, not GitHub's pull refs.
-- **Chips** name what points at a commit: a local branch (lit when it is the branch of the checkout you act in, `⌂` when a checkout has it open, the golems at work there beside it), origin's branch, a tag, and a checkout's `HEAD` when it is on no branch.
+- **Chips** name what points at a commit: a local branch (lit when it is the branch of the checkout you act in, `⌂` when a checkout has it open, the golems at work there beside it: three at most, those waiting on you first, the rest counted, `+14`, with their states on a hover), origin's branch, a tag, and a checkout's `HEAD` when it is on no branch.
 - A **long history** is read in batches as you scroll, so the panel opens at once on any repository.
-- **A click on a commit** shows its files and its diff below the graph, a merge's against its first parent; a click on a file folds it; `✕` closes the diff. A line longer than the view scrolls sideways, as in [Changes](../changes/#one-list-folding-three-ways): its file's code moves under its line numbers.
+- **A click on a commit** shows its files and its diff below the graph, a merge's against its first parent, its code coloured by its syntax; a click on a file folds it; `✕` closes the diff. A line longer than the view scrolls sideways, as in [Changes](../changes/#one-list-folding-three-ways): its file's code moves under its line numbers. A file with more than 1,000 diff lines starts folded, and a long path is cut short at its start, the whole of it on a hover.
 - **A double click** checks out what it lands on: the branch whose chip is under the pointer, yours or origin's, as the column does; anywhere else on the row, the commit, leaving the checkout on no branch. On the commit the checkout is already on, it does nothing.
 - **The line between the graph and the column** drags, to give either more room; the column keeps its width.
 
@@ -27,6 +27,15 @@ The panel opens **in the panes' place**, since a graph beside its branches needs
 - **Stashes**, when there are any.
 
 Each part folds under its head. A click on a row, or a right click, lights it and takes the graph to its commit; **a double click checks it out**, a local branch or origin's, as its menu's `Check out` does, asking what that asks.
+
+### Several branches at once
+
+`⌘`+click (`Ctrl`+click on Linux and Windows) chooses a branch besides those chosen, or lets it go; `Shift`+click chooses every branch between the last one chosen and this one, local and origin's alike. `Esc` lets them go. A right click on one of them offers what applies to all of them:
+
+- **local branches alone** are pulled, each where it is open or else as a fast-forward; pushed to origin in one push, each following origin's branch of its name from then on; or deleted, here or together with origin's branch each one follows;
+- **origin's alone, or a mix**, are deleted.
+
+The question lists the branches, marks those whose commits are pushed nowhere and those whose worktree goes first, and names those that stay: a branch open in the checkout you act in or in the main checkout, or one that follows no branch of origin, for a pull. A branch it cannot act on, one that changed since the panel showed it or one origin refused, is left as it was while the others go on; what the panel tells afterwards lists each one not done, and why.
 
 ## Which checkout it acts in, and which repository it shows
 
@@ -63,7 +72,7 @@ There is no undo, so these ask before they run, saying what is lost:
 - **dropping a stash**;
 - a **checkout, a rebase or a reset of a checkout an AI session is at work in**, naming the session, since it changes the files under it.
 
-The rest runs on the click. Operations run one at a time, in the order you picked them; what was done shows at the top of the panel. **What could not be done opens a dialog** that says so and why, in git's own words, with the files it names listed apart, and nothing is left half done: a checkout that would overwrite your changes, or a worktree that holds work, stops before anything moves.
+The rest runs on the click. Operations run one at a time, in the order you picked them. **The row an operation changes shows stepping dots**, in the column and on its commit's row in the graph: lit while it runs, quiet while it waits its turn, and what it is on a hover. They stay until the panel shows what the operation did. One that acts on no row, such as continuing a rebase, says `waiting: <operation>` in the panel's head; past two, it counts the rest (`+2 more waiting`). What was done shows at the top of the panel. **What could not be done opens a dialog** that says so and why, in git's own words, with the files it names listed apart, and nothing is left half done: a checkout that would overwrite your changes, or a worktree that holds work, stops before anything moves.
 
 ## When origin asks for a password
 
