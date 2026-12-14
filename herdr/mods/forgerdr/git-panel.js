@@ -7,6 +7,7 @@ import { fileSpots } from "./highlight.js";
 import {
   capPieces,
   diffPieces,
+  fileId,
   monoAdvance,
   moreNote,
   parseDiff,
@@ -1403,7 +1404,7 @@ export const detailRows = (files, decisions) => {
       row.kind === "file" &&
       !decisions.has(row.file.path) &&
       startsFolded(row.file)
-        ? [row, detailNote(`size:${row.file.path}`, sizeNote(row.file))]
+        ? [row, detailNote(`size:${fileId(row.file)}`, sizeNote(row.file))]
         : [row],
   };
   return capPieces(

@@ -725,6 +725,34 @@ test("the panel is one flat list: repositories, their checkouts, and an unfolded
   );
 });
 
+test("a file turned into a link comes twice, gone and back, and every row of the panel keeps a key of its own", () => {
+  const typed = parseDiff(
+    [
+      "diff --git a/src/kind.txt b/src/kind.txt",
+      "deleted file mode 100644",
+      "--- a/src/kind.txt",
+      "+++ /dev/null",
+      "@@ -1 +0,0 @@",
+      "-a plain file",
+      "diff --git a/src/kind.txt b/src/kind.txt",
+      "new file mode 120000",
+      "--- /dev/null",
+      "+++ b/src/kind.txt",
+      "@@ -0,0 +1 @@",
+      "+rates.ts",
+      "\\ No newline at end of file",
+    ].join("\n"),
+  );
+  const rows = panelRows(
+    view({ loaded: new Map([[API, { diff: typed, error: "" }]]) }),
+  );
+  strictEqual(
+    kinds(rows),
+    "repo checkout file hunk line file hunk line checkout checkout repo checkout",
+  );
+  strictEqual(new Set(rows.map((row) => row.key)).size, rows.length);
+});
+
 test("a repository, a checkout and a file fold on their own", () => {
   strictEqual(
     kinds(panelRows(view({ shutRepos: new Set(["api"]) }))),

@@ -206,6 +206,13 @@ export const diffLines = (file) =>
 /** @param {DiffFile} file */
 export const startsFolded = (file) => diffLines(file) > DIFF_LIMIT.bigFile;
 
+/**
+ * A file's name in the keys of a list's rows: its path and its status, since a file whose type changed comes twice in a
+ * diff, gone and back, and a virtual list throws on a key it was given twice.
+ * @param {DiffFile} file
+ */
+export const fileId = (file) => `${file.status}:${file.path}`;
+
 /** What the note under a file folded for its size says. @param {DiffFile} file */
 export const sizeNote = (file) =>
   `Folded for its size: ${diffLines(file)} lines`;
@@ -792,7 +799,11 @@ const hunkPiece = (file, hunk, under, make) => {
 export const diffPieces = (files, view, make) => {
   const keys = [...view.placed.keys()];
   return files.flatMap((file) => {
-    const head = make.other({ file, key: `file:${file.path}`, kind: "file" });
+    const head = make.other({
+      file,
+      key: `file:${fileId(file)}`,
+      kind: "file",
+    });
     if (view.collapsed.has(file.path) || file.binary) return [madePiece(head)];
     const outdated = view.outdated.filter(
       (comment) => comment.path === file.path,
@@ -807,7 +818,7 @@ export const diffPieces = (files, view, make) => {
               ...make.other({
                 comments: outdated,
                 file,
-                key: `outdated:${file.path}`,
+                key: `outdated:${fileId(file)}`,
                 kind: "outdated",
               }),
             ],
