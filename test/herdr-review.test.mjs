@@ -583,6 +583,37 @@ test("the round's rows: a header per file, then its hunks and lines and the comm
   );
 });
 
+test("a file whose type changed comes twice in a diff, gone and back, and its rows still have keys of their own", () => {
+  const { files } = parseDiff(
+    [
+      "diff --git a/src/kind.txt b/src/kind.txt",
+      "deleted file mode 100644",
+      "--- a/src/kind.txt",
+      "+++ /dev/null",
+      "@@ -1 +0,0 @@",
+      "-a plain file",
+      "diff --git a/src/kind.txt b/src/kind.txt",
+      "new file mode 120000",
+      "--- /dev/null",
+      "+++ b/src/kind.txt",
+      "@@ -0,0 +1 @@",
+      "+rates.ts",
+      "\\ No newline at end of file",
+    ].join("\n"),
+  );
+  const rows = diffRows(files, {
+    collapsed: new Set(),
+    composing: null,
+    outdated: [comment("c1", { path: "src/kind.txt" })],
+    placed: new Map(),
+  });
+  deepStrictEqual(
+    rows.map((row) => row.kind),
+    ["file", "outdated", "hunk", "line", "file", "outdated", "hunk", "line"],
+  );
+  strictEqual(new Set(rows.map((row) => row.key)).size, rows.length);
+});
+
 test("feedback goes only to an agent at its prompt, never to a shell or a dialog", () => {
   const claude = { agent: true, name: "claude" };
   strictEqual(sendableTo({ program: claude, status: "idle" }), true);

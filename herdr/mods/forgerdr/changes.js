@@ -13,6 +13,7 @@ import {
   capPieces,
   diffPieces,
   FILE_STATUS,
+  fileId,
   LINE_KIND,
   madePiece,
   moreNote,
@@ -764,7 +765,7 @@ const checkoutPieces = ({ top }, view) => {
           },
           ...(!view.folds.has(fileKey(top, row.file.path)) &&
           startsFolded(row.file)
-            ? [noteRow(`size:${top}:${row.file.path}`, sizeNote(row.file))]
+            ? [noteRow(`size:${top}:${fileId(row.file)}`, sizeNote(row.file))]
             : []),
         ];
       if (row.kind === "compose")
