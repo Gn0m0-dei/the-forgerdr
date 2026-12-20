@@ -1139,8 +1139,8 @@ forge_launch() {
 }
 
 # The argv, as JSON, that runs a command in a folder through the user's login interactive shell, as forge_launch runs
-# one: for a pane the herdr app splits off (pane.split), which runs its argv as it is, without a shell, in no folder of
-# its own. Arguments: the folder, then the command.
+# one: for a pane the herdr app splits off (pane.split, terminal.open beside a pane), which runs its argv as it is,
+# without a shell, in no folder of its own. Arguments: the folder, then the command.
 forge_login_argv() {
   local folder="$1" shell="${SHELL:-/bin/sh}"
   shift
@@ -1290,7 +1290,7 @@ forge_group_tab_name() {
 # Opens one session of the group in a folder, running an argv (JSON, as forge_claude_argv makes it; a shell when empty),
 # and sets FORGE_GROUP_TAB and FORGE_GROUP_MADE. Fails when the app opens nothing.
 forge_group_open() {
-  local folder="$1" argv="$2" sizes="" slot="" terminal size target dir before made name
+  local folder="$1" argv="$2" sizes="" slot="" terminal size target dir before made name word words=()
   if [ -n "$FORGE_GROUP_FILLING" ]; then
     for terminal in "${FORGE_GROUP_TERMINALS[@]}"; do
       size="$(forge_terminal_size "$terminal")"
@@ -1302,6 +1302,12 @@ forge_group_open() {
     target="${slot% *}"
     dir="${slot#* }"
     before="$(forge_terminal_size "$target")"
+    # The app runs a split's argv as it is, not in the user's login shell as a new tab's: the shell gives the session the
+    # PATH (and so the claude) the tab's first session has.
+    if [ -n "$argv" ]; then
+      while IFS= read -r -d '' word; do words+=("$word"); done < <(printf '%s' "$argv" | jq -j '.[] | ., "\u0000"')
+      argv="$(forge_login_argv "$folder" "${words[@]}")" || return 1
+    fi
     forge_do pane.focus --terminal "$target" >/dev/null || return 1
     made="$(forge_do terminal.open --place "$dir" --folder "$folder" ${argv:+--argv "$argv"})" || return 1
     FORGE_GROUP_MADE="$(printf '%s' "$made" | jq -r '.terminal // empty')"
