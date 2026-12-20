@@ -10,6 +10,10 @@ All notable changes to this project are documented here. The format follows
 
 - In the herdr app, the header of each pane a Claude session runs in shows after its folder how many repository skills the session has in its context: `3 SKILLS`, `1 SKILL`. They are the skills of a repository's or a parent folder's `.claude/skills`, never your personal ones under `~/.claude/skills` nor a plugin's, that Claude loaded with the Skill tool, that you typed as `/<name>`, or whose `SKILL.md` it read, as forgerdr's session start asks it to for workspace and parent-folder skills. `0 SKILLS` shows quiet: the session has loaded none of its repository's skills. A click on the chip, when it counts any, opens a popup beside the pointer that lists each skill's name and repository, kept up to date while it is open; Esc or a click beside it closes it. The count is read again from the session's transcript when it starts, after every tool and at the end of each turn, so a compaction that does not keep a skill takes it off, and `/clear` and a new session start at 0. `hooks/skills.sh` keeps it in a file per herdr terminal, `~/.local/state/forgerdr/skills/<terminal>.json`, and takes away those a day old when a session starts; the herdr look's installer makes the folder. `FORGE_SKILLS_DIR` or `XDG_STATE_HOME` move where the hook writes, but the app always reads `~/.local/state/forgerdr/skills`, so with either set elsewhere the headers show no chip. Outside the herdr app and in `claude -p` nothing is kept. The panes of other agents, of sessions without forgerdr and of spaces on another machine show no chip.
 
+### Fixed
+
+- The sessions `/forgerdr:workitem` opens for several items run in your login interactive shell from the second one on, as the first does. The herdr app runs a new tab's program in that shell but a split pane's as it is, so every session after the first in a tab ran whatever `claude` the app's own PATH found, such as an older Homebrew copy, without the PATH your shell gives the tools it runs.
+
 ## [0.44.0] - 2026-12-14
 
 ### Added

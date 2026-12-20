@@ -193,14 +193,23 @@ expect "outside herdr there is nothing to open" 1 "$(status_of bash "$bin/forge-
 
 # forge-session.sh --group: several sessions in tabs of the group.
 fakes_reset
-out="$(FAKE_TAB_SIZE="160 40" in_herdr bash "$bin/forge-session.sh" --cwd "$repo" --group "Work items" \
+out="$(SHELL=/bin/zsh FAKE_TAB_SIZE="160 40" in_herdr bash "$bin/forge-session.sh" --cwd "$repo" --group "Work items" \
   --title "#1 A" "/forgerdr:workitem #1" --title "#2 B" "/forgerdr:workitem #2" --title "#3 C" "/forgerdr:workitem #3")"
 expect "a pane too narrow for two side by side takes one below, then the group goes on in a new tab" "tb-made-1 tb-made-1 tb-made-2" \
   "$(printf '%s\n' "$out" | jq -r .tab | paste -sd ' ' -)"
 expect "the tabs named after the group" "Work items|Work items 2" \
   "$(grep '"tab.new"' "$FAKE_CALLS" | while IFS= read -r line; do printf '%s' "$line" | option_of --name; done | paste -sd '|' -)"
-expect "each pane running its own titled session" '["env","FORGE_SESSION_TITLE=#2 B","claude","/forgerdr:workitem #2"]' \
-  "$(call_of herdr-app "do" terminal.open | option_of --argv)"
+split="$(call_of herdr-app "do" terminal.open)"
+# The app runs a new tab's argv in the user's login interactive shell, and a split's as it is: a session split off
+# would run whatever claude the app's own PATH finds.
+expect "each pane running its own titled session in the user's login shell, as a tab's" \
+  "$(SHELL=/bin/zsh forge_login_argv "$(printf '%s' "$split" | option_of --folder)" env "FORGE_SESSION_TITLE=#2 B" claude "/forgerdr:workitem #2")" \
+  "$(printf '%s' "$split" | option_of --argv)"
+fakes_reset
+SHELL=/bin/zsh FAKE_TAB_SIZE="160 40" in_herdr bash "$bin/forge-session.sh" --cwd "$repo" --group g \
+  --title a "one line" --title b $'first line\nsecond line' >/dev/null
+expect "a prompt of several lines reaches its split pane whole" '"first line\nsecond line"' \
+  "$(call_of herdr-app "do" terminal.open | option_of --argv | jq -c '.[-1]')"
 expect "several sessions take --group" 1 "$(status_of in_herdr bash "$bin/forge-session.sh" --title a x --title b y)"
 expect "each title takes one prompt" 1 "$(status_of in_herdr bash "$bin/forge-session.sh" --group g --title a x --title b)"
 expect "a group's tabs are shown while they fill" 1 "$(status_of in_herdr bash "$bin/forge-session.sh" --no-focus --group g --title a x)"
