@@ -2,8 +2,8 @@
 # Smallest check that fails if installing forgerdr's look into the herdr app breaks (bin/forge-herdr-install.sh): what
 # the stable install copies and records, what it updates, keeps and removes (the layout as the IDE panel rewrites it is
 # not changed by hand), the ttt profile it puts in a folder of forgerdr's own, and the forgerdr-dev copy --dev makes and
-# --watch keeps in step, in a sandboxed home and app home against a copy of herdr/ and a fake herdr-app (test/fakes.sh).
-# The real app is checked by hand.
+# --watch keeps in step, and the folder of the pane headers' skills it makes, in a sandboxed home and app home against a
+# copy of herdr/ and a fake herdr-app (test/fakes.sh). The real app is checked by hand.
 # Run: bash test/herdr-install.test.sh
 set -euo pipefail
 root="$(cd "$(dirname "$0")/.." && pwd)"
@@ -14,7 +14,7 @@ trap '[ -z "$watcher" ] || kill "$watcher" 2>/dev/null; rm -rf "$sandbox"' EXIT
 . "$root/test/fakes.sh"
 fakes_install "$sandbox/fakes"
 export HOME="$sandbox/home" XDG_STATE_HOME="$sandbox/state" HERDR_APP_HOME="$sandbox/app" FORGE_HERDR_SRC="$sandbox/src"
-unset XDG_CONFIG_HOME
+unset XDG_CONFIG_HOME FORGE_SKILLS_DIR
 mkdir -p "$HOME"
 cp -R "$root/herdr" "$sandbox/src"
 rm -f "$sandbox/src/mods/forgerdr/name.js" "$sandbox/src"/mods/forgerdr/*.d.ts
@@ -24,6 +24,9 @@ manifest="$sandbox/state/forgerdr/herdr-installed.json"
 last="$sandbox/state/forgerdr/herdr-ttt-settings.json"
 profile="$HOME/.config/forgerdr/ttt"
 layout="$app/layouts/forgerdr.json"
+# The folder of the pane headers' skills: where the mod watches it, which no setting moves, and where the hook writes.
+watched_skills="$HOME/.local/state/forgerdr/skills"
+hook_skills="$sandbox/state/forgerdr/skills"
 
 failures=0
 expect() {
@@ -31,6 +34,7 @@ expect() {
 }
 exists() { [ -e "$1" ] && echo yes || echo no; }
 status_of() { "$@" >/dev/null 2>&1 && echo 0 || echo $?; }
+mode_of() { stat -c %a "$1" 2>/dev/null || stat -f %Lp "$1" 2>/dev/null; }
 contains() { [[ "$1" == *"$2"* ]] && echo yes || echo no; }
 sha_of() {
   if command -v sha256sum >/dev/null 2>&1; then sha256sum "$1" | cut -d' ' -f1; else shasum -a 256 "$1" | cut -d' ' -f1; fi
@@ -57,6 +61,8 @@ expect "every file is recorded" "$(( $(cd "$app" && find layouts themes mods -ty
 expect "it says what it did" yes "$(contains "$out" "installed the forgerdr layout")"
 expect "the mod is checked by the app" yes "$(called herdr-app check "$app/mods/forgerdr")"
 expect "the app's own layouts are left alone" no "$(exists "$app/layouts/main.json")"
+expect "the folder the mod watches for the pane headers' skills is made, the user's alone, and the one the hook writes" \
+  "700 700" "$(mode_of "$watched_skills") $(mode_of "$hook_skills")"
 
 fakes_reset
 expect "run again, it changes nothing" "0 file(s) changed" "$(bash "$install" | grep -o '[0-9]* file(s) changed')"
@@ -67,7 +73,9 @@ jq '.gap = 9' "$sandbox/src/layouts/forgerdr.json" > "$sandbox/l.json" && mv "$s
 jq '.colors = {"accent": "#ffffff"}' "$sandbox/src/themes/forge-night.json" > "$sandbox/t.json" && mv "$sandbox/t.json" "$sandbox/src/themes/forge-night.json"
 rm "$sandbox/src/mods/forgerdr/fonts/Silkscreen-Bold.ttf"
 rewrite '.sidebar.width = 40' "$sandbox/src/ttt/settings.json"
+rm -rf "$watched_skills"
 out="$(bash "$install")"
+expect "an update makes the skills' folder again when it is gone" 700 "$(mode_of "$watched_skills")"
 expect "an untouched file is updated" 9 "$(jq .gap "$app/layouts/forgerdr.json")"
 expect "the profile's untouched settings too" 40 "$(jq .sidebar.width "$profile/settings.json")"
 expect "and recorded" "$(sha_of "$sandbox/src/ttt/settings.json")" "$(jq -r '.files["ttt/settings.json"]' "$manifest")"
@@ -212,7 +220,9 @@ expect "removing takes the ttt profile's files" no "$(exists "$profile/themes")"
 expect "and leaves the state ttt keeps beside them" yes "$(exists "$profile/state.json")"
 expect "and its settings the person changed, saying so" "monokai yes" \
   "$(jq -r .theme "$profile/settings.json") $(contains "$out" "$kept_line: ttt/settings.json")"
-rm -rf "$app" "$profile"
+expect "and leaves forgerdr's state, the skills' folders among it" "yes yes" \
+  "$(exists "$watched_skills") $(exists "$hook_skills")"
+rm -rf "$app" "$profile" "$watched_skills" "$hook_skills"
 
 jq '.toast = "forgerdr"' "$sandbox/src/layouts/forgerdr.json" > "$sandbox/l.json" &&
   mv "$sandbox/l.json" "$sandbox/src/layouts/forgerdr.json"
@@ -232,6 +242,7 @@ expect "and the shared ttt profile" "yes yes" "$(exists "$profile/settings.json"
 expect "whose settings it keeps a copy of too" yes "$(exists "$last")"
 expect "and the dev layout shown with --switch" yes "$(called herdr-app "do" layout.switch --name forgerdr-dev)"
 expect "the stable mod is not installed by --dev" no "$(exists "$app/mods/forgerdr")"
+expect "the skills' folders are made by --dev too" "700 700" "$(mode_of "$watched_skills") $(mode_of "$hook_skills")"
 
 printf '// edited\n' >> "$sandbox/src/mods/forgerdr/main.js"
 touch -t 203001010000 "$sandbox/src/mods/forgerdr/main.js"
@@ -300,6 +311,13 @@ expect "with XDG_CONFIG_HOME set, the profile goes under it" "yes yes" \
 bash "$install" --remove >/dev/null
 expect "and --remove takes it from there" no "$(exists "$XDG_CONFIG_HOME/forgerdr/ttt")"
 unset XDG_CONFIG_HOME
+
+rm -rf "$watched_skills"
+printf 'not a folder\n' > "$watched_skills"
+status=0
+said="$(bash "$install" 2>&1 >/dev/null)" || status=$?
+expect "a skills' folder it cannot make is told, and the look still installs" \
+  "0 yes yes" "$status $(grep -qxF "forgerdr: could not make $watched_skills" <<<"$said" && echo yes || echo no) $(exists "$app/mods/forgerdr/main.js")"
 
 [ "$failures" -eq 0 ] || { printf '%s failure(s)\n' "$failures"; exit 1; }
 printf 'all good\n'

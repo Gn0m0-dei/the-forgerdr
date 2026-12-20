@@ -3,7 +3,16 @@
 // Run: node --test test/herdr-mod.test.mjs
 import { deepStrictEqual, fail, ok, strictEqual } from "node:assert";
 import { execFileSync } from "node:child_process";
-import { readdirSync, readFileSync } from "node:fs";
+import {
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { test } from "node:test";
 import {
   CARD_STATUS,
@@ -129,6 +138,14 @@ import {
   tabLabel,
   wantsMaximized,
 } from "../herdr/mods/forgerdr/sessions.js";
+import {
+  headerSkills,
+  SKILLS,
+  sameSkills,
+  skillsLabel,
+  skillsMenuSize,
+  skillsOf,
+} from "../herdr/mods/forgerdr/skills.js";
 import {
   belongsTo,
   changeRows,
@@ -4708,4 +4725,238 @@ test("a key with the primary one reads ⌘ before it on macOS and Ctrl+ on Linux
     ["macos", "linux", "windows"].map((platform) => primaryKeys(platform, "↵")),
     ["⌘↵", "Ctrl+↵", "Ctrl+↵"],
   );
+});
+
+test("a terminal with no skills file shows no chip, and a broken one shows no skills", () => {
+  const logged = [];
+  const report = (where, error) => logged.push([where, error]);
+  strictEqual(skillsOf(null, report), null);
+  deepStrictEqual(skillsOf('{"skills":3}', report), []);
+  deepStrictEqual(skillsOf("[]", report), []);
+  deepStrictEqual(skillsOf("null", report), []);
+  deepStrictEqual(logged, []);
+  deepStrictEqual(skillsOf("not json", report), []);
+  strictEqual(logged.length, 1);
+  const [[where, error]] = logged;
+  strictEqual(where, "skills: the skills file could not be read");
+  ok(error instanceof SyntaxError);
+});
+
+test("a session's skills are its file's, in order, each with only its name, repo and path", () => {
+  const logged = [];
+  const review = {
+    name: "checkout-review",
+    path: "/work/acme-shop/.claude/skills/checkout-review",
+    repo: "acme-shop",
+  };
+  const errors = {
+    name: "api-errors",
+    path: "/work/acme-api/.claude/skills/api-errors",
+    repo: "acme-api",
+  };
+  deepStrictEqual(
+    skillsOf(
+      JSON.stringify({
+        session: "s1",
+        skills: [{ ...review, loaded: "Skill" }, errors],
+      }),
+      (where, error) => logged.push([where, error]),
+    ),
+    [review, errors],
+  );
+  deepStrictEqual(logged, []);
+});
+
+test("a skill entry missing a field or with one that is not text is dropped, the rest kept", () => {
+  const kept = {
+    name: "api-errors",
+    path: "/work/acme-api/.claude/skills/api-errors",
+    repo: "acme-api",
+  };
+  deepStrictEqual(
+    skillsOf(
+      JSON.stringify({
+        session: "s1",
+        skills: [
+          { name: "no-repo", path: "/work/acme-api/.claude/skills/no-repo" },
+          kept,
+          {
+            name: 7,
+            path: "/work/acme-api/.claude/skills/7",
+            repo: "acme-api",
+          },
+          { name: "no-path", repo: "acme-api" },
+          { name: "number-path", path: 7, repo: "acme-api" },
+          null,
+        ],
+      }),
+      () => {},
+    ),
+    [kept],
+  );
+});
+
+test("the skills chip counts them: 0 SKILLS, 1 SKILL, 3 SKILLS", () => {
+  deepStrictEqual([0, 1, 3].map(skillsLabel), [
+    "0 SKILLS",
+    "1 SKILL",
+    "3 SKILLS",
+  ]);
+});
+
+test("the skills popup is as tall as its rows and as wide as its longest name and repo need, within its bounds", () => {
+  const skill = (name, repo) => ({ name, path: `/work/${repo}/${name}`, repo });
+  deepStrictEqual(skillsMenuSize([]), { height: 44, width: 240 });
+  deepStrictEqual(skillsMenuSize([skill("x".repeat(60), "acme-shop")]), {
+    height: 44,
+    width: 480,
+  });
+  deepStrictEqual(
+    skillsMenuSize([
+      skill("lint", "acme-api"),
+      skill("checkout-flow-review", "acme-shop"),
+    ]),
+    { height: 74, width: 259 },
+  );
+});
+
+test("the skills popup shows twelve rows at most, its list scrolling past them", () => {
+  const skills = Array.from({ length: 40 }, (_, index) => ({
+    name: `skill-${index}`,
+    path: `/work/acme-shop/.claude/skills/skill-${index}`,
+    repo: "acme-shop",
+  }));
+  strictEqual(skillsMenuSize(skills).height, 374);
+});
+
+test("a read of a session's skills changes what is shown only when a skill, its order or the file's presence changed", () => {
+  const review = {
+    name: "checkout-review",
+    path: "/work/acme-shop/.claude/skills/checkout-review",
+    repo: "acme-shop",
+  };
+  const errors = {
+    name: "api-errors",
+    path: "/work/acme-api/.claude/skills/api-errors",
+    repo: "acme-api",
+  };
+  strictEqual(
+    sameSkills([review, errors], [{ ...review }, { ...errors }]),
+    true,
+  );
+  strictEqual(sameSkills(null, null), true);
+  strictEqual(sameSkills([], []), true);
+  strictEqual(sameSkills([review, errors], [errors, review]), false);
+  strictEqual(sameSkills([review], [review, errors]), false);
+  strictEqual(sameSkills([review], [{ ...review, repo: "acme-web" }]), false);
+  // No file (no chip) is not an empty one (0 SKILLS).
+  strictEqual(sameSkills(null, []), false);
+});
+
+test("a pane header shows the skills read for its terminal only while a Claude Code session runs in it", () => {
+  const skills = [
+    {
+      name: "checkout-review",
+      path: "/work/acme-shop/.claude/skills/checkout-review",
+      repo: "acme-shop",
+    },
+  ];
+  const claude = { app: "claude-code", terminal: "t7" };
+  deepStrictEqual(headerSkills(claude, "t7", skills), skills);
+  // An empty list still shows the chip, 0 SKILLS; no file shows none.
+  deepStrictEqual(headerSkills(claude, "t7", []), []);
+  strictEqual(headerSkills(claude, "t7", null), null);
+  strictEqual(headerSkills({ ...claude, app: "codex" }, "t7", skills), null);
+  strictEqual(headerSkills({ ...claude, app: null }, "t7", skills), null);
+  strictEqual(headerSkills({ ...claude, terminal: "t8" }, "t7", skills), null);
+});
+
+/** The environment the tests run in, without the variables named. */
+const envWithout = (...names) =>
+  Object.fromEntries(
+    Object.entries(process.env).filter(([name]) => !names.includes(name)),
+  );
+
+test("the mod watches the folder the hook keeps the skills in when nothing moves it", () => {
+  const home = mkdtempSync(join(tmpdir(), "forgerdr-home-"));
+  try {
+    strictEqual(
+      execFileSync("bash", ["-c", ". bin/forge-lib.sh && forge_skills_dir"], {
+        cwd: new URL("..", import.meta.url),
+        encoding: "utf8",
+        env: {
+          ...envWithout("FORGE_SKILLS_DIR", "XDG_STATE_HOME"),
+          HOME: home,
+        },
+      }),
+      `${home}/${SKILLS.folder}\n`,
+    );
+  } finally {
+    rmSync(home, { force: true, recursive: true });
+  }
+});
+
+test("the file hooks/skills.sh writes for a session is the one the pane header reads", () => {
+  const sandbox = mkdtempSync(join(tmpdir(), "forgerdr-skills-"));
+  try {
+    const skill = join(
+      sandbox,
+      "work/acme-shop/.claude/skills/checkout-review",
+    );
+    mkdirSync(skill, { recursive: true });
+    writeFileSync(join(skill, "SKILL.md"), "# Checkout review\n");
+    // A skill loaded by the Skill tool, as Claude Code writes it in the transcript.
+    const transcript = join(sandbox, "transcript.jsonl");
+    writeFileSync(
+      transcript,
+      `${JSON.stringify({
+        invokedSkill: {
+          name: "checkout-review",
+          path: "projectSettings:checkout-review",
+        },
+        isMeta: true,
+        message: {
+          content: [
+            {
+              text: `Base directory for this skill: ${skill}\n\n# Checkout review`,
+              type: "text",
+            },
+          ],
+          role: "user",
+        },
+        type: "user",
+        uuid: "u0",
+      })}\n`,
+    );
+    const folder = join(sandbox, "skills");
+    const printed = execFileSync("bash", ["hooks/skills.sh"], {
+      cwd: new URL("..", import.meta.url),
+      encoding: "utf8",
+      env: {
+        ...envWithout(
+          "CLAUDE_CODE_ENTRYPOINT",
+          "CLAUDE_PLUGIN_ROOT",
+          "XDG_STATE_HOME",
+        ),
+        CLAUDE_CONFIG_DIR: join(sandbox, "config/.claude"),
+        FORGE_SKILLS_DIR: folder,
+        HC_TERMINAL_ID: "t7",
+        HOME: sandbox,
+      },
+      input: JSON.stringify({
+        hook_event_name: "Stop",
+        session_id: "s1",
+        transcript_path: transcript,
+      }),
+    });
+    strictEqual(printed, "");
+    deepStrictEqual(
+      skillsOf(readFileSync(join(folder, "t7.json"), "utf8"), () =>
+        fail("the hook wrote a file that is not JSON"),
+      ),
+      [{ name: "checkout-review", path: skill, repo: "acme-shop" }],
+    );
+  } finally {
+    rmSync(sandbox, { force: true, recursive: true });
+  }
 });

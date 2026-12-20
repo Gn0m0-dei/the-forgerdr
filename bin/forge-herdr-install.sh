@@ -10,7 +10,8 @@
 # changed stays, one they left as shipped follows forgerdr, a new one arrives; one that is not a JSON object is left as
 # it is and named. The IDE panel writing the layout again (in its own formatting, with the terminal its ide-term block
 # shows) is no change by hand. A file a newer version no longer ships is removed when unchanged. The app's own layouts,
-# mods and keys.json are never touched.
+# mods and keys.json are never touched. It also makes the folder of the pane headers' skills (hooks/skills.sh), the
+# user's alone; --remove leaves it, as it leaves forgerdr's other state.
 # --dev installs this checkout beside it as forgerdr-dev: a copy of the mod under that name and a layout whose forgerdr
 # blocks use it. --watch keeps that copy in step with the checkout until Ctrl-C, so the app reloads the mod as it is
 # edited (the app does not see edits through a link). ctrl-shift-l switches layouts; ctrl-alt-shift-escape always goes
@@ -49,7 +50,7 @@ while [ $# -gt 0 ]; do
     --force) force=1; shift ;;
     --switch) switch=1; shift ;;
     --sounds) sounds=1; shift ;;
-    -h|--help) sed -n '2,24p' "$0"; exit 0 ;;
+    -h|--help) sed -n '2,25p' "$0"; exit 0 ;;
     *) forge_die "unknown option $1" ;;
   esac
 done
@@ -67,6 +68,9 @@ profile="$(forge_ttt_profile)"
 manifest="${XDG_STATE_HOME:-$HOME/.local/state}/forgerdr/herdr-installed.json"
 # The profile's settings as last shipped, beside the record: what tells the values the person changed from the rest.
 last_settings="${manifest%/*}/herdr-ttt-settings.json"
+# The folder of the pane headers' skills the mod watches: the default path, since a mod sees neither XDG_STATE_HOME nor
+# FORGE_SKILLS_DIR. The hook writes to forge_skills_dir, which they move.
+watched_skills="$HOME/.local/state/forgerdr/skills"
 # Seconds between two looks at the checkout under --watch.
 watch_pause="${FORGE_WATCH_PAUSE:-1}"
 kept=()
@@ -337,6 +341,16 @@ sync_dev_layout() {
   mv "$to.forgerdr-tmp" "$to"
 }
 
+# Makes the skills' folders, before a copy of the mod watches one: herdr does not say what a watch on a folder that is
+# not there does, and the hook makes its own only when a Claude session first runs it. One it cannot make is told and
+# the rest goes on: the hook makes it again.
+skills_folders() {
+  local dir
+  for dir in "$watched_skills" "$(forge_skills_dir)"; do
+    [ -d "$dir" ] || { mkdir -p "$dir" && chmod 700 "$dir"; } || printf 'forgerdr: could not make %s\n' "$dir" >&2
+  done
+}
+
 if [ "$dev" = 1 ] && [ "$remove" = 1 ]; then
   leave_layout "$DEV_MOD"
   rm -f "$home/layouts/$DEV_MOD.json"
@@ -366,6 +380,8 @@ if [ "$remove" = 1 ]; then
   report "removed the $MOD layout, mod and ttt profile (the forge-night theme stays: any layout may use it)"
   exit 0
 fi
+
+skills_folders
 
 if [ "$dev" = 1 ]; then
   # The theme, the layout's picture and the ttt profile come from the stable install, shared by both layouts.

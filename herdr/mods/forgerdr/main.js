@@ -30,6 +30,7 @@ import { round } from "./roles/round.js";
 import { security } from "./roles/security.js";
 import { sessions } from "./roles/sessions.js";
 import { sidebar } from "./roles/sidebar.js";
+import { skillsMenu } from "./roles/skills-menu.js";
 import { start } from "./roles/start.js";
 import { statusbar } from "./roles/statusbar.js";
 import { toast } from "./roles/toast.js";
@@ -70,6 +71,7 @@ const ROLES = {
   security,
   sessions,
   sidebar,
+  "skills-menu": skillsMenu,
   start,
   statusbar,
   toast,

@@ -1,5 +1,6 @@
 import { h_flex } from "gpui-base";
 import { div } from "gpui-kit";
+import { skillsLabel } from "../skills.js";
 import { sign } from "./motion.js";
 import { text } from "./text.js";
 import { AGENT_LABEL, CHIP_LABEL, NONE, tokens, toneColour } from "./tokens.js";
@@ -88,6 +89,13 @@ export const tag = (content, colour) => {
     .border_color(colour ?? k.line)
     .child(text(content, "display", 9, colour ?? k.muted));
 };
+
+/**
+ * How many repository skills a Claude session has in its context: lit when it has any, quiet with none.
+ * @param {number} count
+ */
+export const skillsChip = (count) =>
+  tag(skillsLabel(count), count ? tokens().fg : undefined);
 
 /**
  * The account profiles side by side, the active one lit: OAUTH, OPENROUTER.

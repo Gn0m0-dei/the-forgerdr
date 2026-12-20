@@ -1,10 +1,13 @@
 // A pane's header (design 04), for the layout's pane frames: what runs in it and where, and its golem's status, or
 // RUNNING for a program that is not a shell. A click focuses the pane; while the pointer is on it, a ✕ closes it, and
 // on an agent's pane a review icon snapshots what the agent changed into a review round (bin/forge-round.sh) and opens
-// its rounds in a tab of their own (roles/round.js), or selects that tab when it is open. The session bar has the
-// controls that split and zoom. The app makes one copy per pane and tells it which in its props.
+// its rounds in a tab of their own (roles/round.js), or selects that tab when it is open. On a Claude session's pane, a
+// chip after the folder counts the repository skills in its context (hooks/skills.sh, bridges/skills.js), and a click
+// on it lists them in a popup when it has any (roles/skills-menu.js). The session bar has the controls that split and
+// zoom. The app makes one copy per pane and tells it which in its props.
 import { div } from "gpui-kit";
 import {
+  checking,
   home,
   notify,
   panes,
@@ -15,6 +18,8 @@ import {
   spaces,
 } from "herdr";
 import { snapRound } from "../bridges/rounds.js";
+import { followSkills } from "../bridges/skills.js";
+import { skillsChip } from "../kit/chips.js";
 import { control } from "../kit/control.js";
 import { paneHeader } from "../kit/panels.js";
 import { ICON, iconButton } from "../kit/sprites.js";
@@ -26,12 +31,16 @@ import {
   paneLabel,
   programKind,
 } from "../sessions.js";
+import { headerSkills } from "../skills.js";
+import { openSkillsMenu } from "./skills-menu.js";
 
+/** @typedef {import("gpui-kit").AsyncContext} AsyncContext */
 /** @typedef {import("gpui-kit").Context} Context */
 /** @typedef {import("herdr").PaneInfo} PaneInfo */
+/** @typedef {import("../skills.js").LoadedSkill} LoadedSkill */
 /** @typedef {import("./role.js").Role} Role */
 
-/** @type {() => { pane?: string } | null} */
+/** @type {() => { pane?: string, terminal?: string | null } | null} */
 const readProps = props;
 
 // How long the name of a session may be in its rounds' tab.
@@ -62,24 +71,48 @@ const roundsTab = (pane, taken) => {
   return name;
 };
 
-/** @returns {Role} */
-export const pane = () => {
+/**
+ * The chip that counts a session's skills: a click on it lists them, when it has any.
+ * @param {string} paneId its pane's
+ * @param {string} terminal its session's
+ * @param {LoadedSkill[]} skills
+ */
+const skillsOn = (paneId, terminal, skills) =>
+  skills.length
+    ? control(skillsChip(skills.length), `pane-skills-${paneId}`, () =>
+        openSkillsMenu(terminal, skills),
+      )
+    : skillsChip(0);
+
+/**
+ * @param {AsyncContext} cx
+ * @returns {Role}
+ */
+export const pane = (cx) => {
   let hovered = false;
   let snapping = false;
+  /** @type {LoadedSkill[] | null} its terminal's skills, null while it keeps none */
+  let skills = null;
+  const terminal = readProps()?.terminal ?? null;
+  const following =
+    terminal === null || checking()
+      ? null
+      : followSkills(cx, terminal, (read) => {
+          skills = read;
+        });
 
   /** @param {PaneInfo} me @param {Context} cx */
   const reviewChanges = (me, cx) => {
-    const { terminal } = me;
-    if (terminal === null || snapping) return;
+    if (me.terminal === null || snapping) return;
     snapping = true;
     cx.spawn(async (task) => {
-      const snapped = await snapRound(terminal, me.cwd ?? "");
+      const snapped = await snapRound(me.terminal, me.cwd ?? "");
       snapping = false;
       task.notify();
       const tabs = spaces().flatMap((space) => space.tabs);
       const names = new Set(tabs.map((tab) => tab.name));
       const known = readRoundTabs();
-      const open = tabs.find((tab) => tab.name === known[terminal]);
+      const open = tabs.find((tab) => tab.name === known[me.terminal]);
       if (snapped.kind === "failed") {
         if (open !== undefined) run("tab.select", { id: open.id });
         notify({
@@ -107,13 +140,13 @@ export const pane = () => {
         ...Object.fromEntries(
           Object.entries(known).filter(([, kept]) => names.has(kept)),
         ),
-        [terminal]: name,
+        [me.terminal]: name,
       });
       run("tab.new", {
         focus: true,
         mod: MOD,
         name,
-        props: { role: "round", terminal },
+        props: { role: "round", terminal: me.terminal },
       });
     });
   };
@@ -125,6 +158,7 @@ export const pane = () => {
     if (me === undefined) return div();
     const agent =
       programKind(me.program) === PROGRAM_KIND.agent && me.terminal !== null;
+    const shown = headerSkills(me, terminal, skills);
     return paneHeader({
       close: hovered
         ? control(
@@ -146,6 +180,7 @@ export const pane = () => {
             )
           : undefined,
       running: programKind(me.program) === PROGRAM_KIND.program,
+      skills: shown === null ? undefined : skillsOn(me.pane, terminal, shown),
       title: paneLabel(me),
       tone: me.status ? toneOf(me.status) : undefined,
     })
@@ -157,5 +192,5 @@ export const pane = () => {
       .on_click(() => run("pane.focus", { pane: me.pane }));
   };
 
-  return { render };
+  return { close: () => following?.cancel(), render };
 };
