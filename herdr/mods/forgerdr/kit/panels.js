@@ -15,6 +15,7 @@ import { BRAND, motionOn, TONE, tokens, toneColour } from "./tokens.js";
  * @typedef {object} PaneHeaderProps
  * @property {string} title
  * @property {string} [folder] where it is, after its title
+ * @property {NativeElement} [skills] the chip that counts the repository skills its Claude session has, after the folder
  * @property {Tone} [tone] its golem's, when an agent runs in it
  * @property {boolean} [running] a program that is not a shell runs in it, such as a dev server
  * @property {NativeElement} [review] the control that reviews what its agent changed, before the close
@@ -25,6 +26,7 @@ import { BRAND, motionOn, TONE, tokens, toneColour } from "./tokens.js";
 export const paneHeader = ({
   title,
   folder,
+  skills,
   tone,
   running = false,
   review,
@@ -42,6 +44,7 @@ export const paneHeader = ({
     .border_color(k.line)
     .child(text(title, "ui", 12, k.fg).max_w(260).truncate())
     .child(fill(folder ? `— ${folder}` : "", "ui", 12, k.muted))
+    .when(skills !== undefined, (el) => el.child(skills))
     .when(tone !== undefined, (el) => el.child(agentChip(tone)))
     .when(tone === undefined && running, (el) => el.child(tag("RUNNING", k.ok)))
     .when(review !== undefined, (el) => el.child(review))

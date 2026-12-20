@@ -20,11 +20,12 @@ const RETRY = 5000;
 /**
  * Reads a folder now and again on every change in it, handing each read to `take`, until the copy closes. The watch
  * starts before the read, so a change between them is not missed. A read that fails is logged and the last good one
- * stands.
+ * stands. The copy is drawn again after each read unless `take` returns false, saying nothing it shows changed: every
+ * redraw of a mod redraws the whole window, and a folder may change far more often than what is shown of it.
  * @template T
  * @param {AsyncContext} cx
  * @param {FolderSource<T>} source
- * @param {(read: T) => void} take
+ * @param {(read: T) => boolean | void} take
  * @returns {Task}
  */
 export const followFolder = (cx, { folder, read, what }, take) =>
@@ -32,8 +33,7 @@ export const followFolder = (cx, { folder, read, what }, take) =>
     for (;;) {
       const watch = watchFolder(folder);
       try {
-        take(await read());
-        cx.notify();
+        if (take(await read()) !== false) cx.notify();
       } catch (error) {
         logError(`${what} could not be read`, error);
       }

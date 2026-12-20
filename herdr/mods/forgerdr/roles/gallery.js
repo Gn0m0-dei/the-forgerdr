@@ -29,7 +29,12 @@ import {
   updateChip,
 } from "../kit/buttons.js";
 import { foldMark, headTool, noteLine } from "../kit/changes.js";
-import { agentChip, profileSwitch, statusChip } from "../kit/chips.js";
+import {
+  agentChip,
+  profileSwitch,
+  skillsChip,
+  statusChip,
+} from "../kit/chips.js";
 import {
   cardFrame,
   cardHead,
@@ -357,8 +362,17 @@ const containers = () =>
       .child(
         paneHeader({
           folder: "~/projects/forgerdr",
+          skills: skillsChip(3),
           title: "claude · main",
           tone: TONE.working,
+        }),
+      )
+      .child(
+        paneHeader({
+          folder: "~/projects/acme-shop",
+          skills: skillsChip(0),
+          title: "claude · checkout",
+          tone: TONE.quiet,
         }),
       )
       .child(
