@@ -34,6 +34,12 @@
             "command": "\"${CLAUDE_PLUGIN_ROOT}/hooks/inbox.sh\" settle",
             "timeout": 5,
             "type": "command"
+          },
+          {
+            "async": true,
+            "command": "\"${CLAUDE_PLUGIN_ROOT}/hooks/skills.sh\"",
+            "timeout": 30,
+            "type": "command"
           }
         ]
       }
@@ -121,6 +127,12 @@
             "command": "\"${CLAUDE_PLUGIN_ROOT}/bin/forge-round.sh\" base",
             "timeout": 30,
             "type": "command"
+          },
+          {
+            "async": true,
+            "command": "\"${CLAUDE_PLUGIN_ROOT}/hooks/skills.sh\"",
+            "timeout": 30,
+            "type": "command"
           }
         ],
         "matcher": "startup|resume|clear|compact"
@@ -157,6 +169,12 @@
           },
           {
             "command": "\"${CLAUDE_PLUGIN_ROOT}/hooks/golem-state.sh\" rest",
+            "type": "command"
+          },
+          {
+            "async": true,
+            "command": "\"${CLAUDE_PLUGIN_ROOT}/hooks/skills.sh\"",
+            "timeout": 30,
             "type": "command"
           }
         ]
