@@ -999,6 +999,12 @@ forge_rounds_dir() {
   printf '%s\n' "${FORGE_ROUNDS_DIR:-${XDG_STATE_HOME:-$HOME/.local/state}/forgerdr/rounds}"
 }
 
+# The pane headers' skills: one file per herdr terminal, <terminal>.json, the repository skills its Claude session has
+# in context, which hooks/skills.sh keeps and the forgerdr mod shows. FORGE_SKILLS_DIR moves it.
+forge_skills_dir() {
+  printf '%s\n' "${FORGE_SKILLS_DIR:-${XDG_STATE_HOME:-$HOME/.local/state}/forgerdr/skills}"
+}
+
 # Opens a worktree as a herdr app space that does not take the focus: named, its first tab named when a name is given,
 # running the argv given as JSON or a shell. Records it and prints what herdr-app made: {"space", "tab", "terminal"}.
 forge_open_space() {
