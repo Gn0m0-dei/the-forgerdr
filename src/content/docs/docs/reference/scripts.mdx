@@ -87,7 +87,7 @@ They print one JSON line per worktree, tab or pull request.
 
 ## The app's look
 
-`forge-herdr-install.sh` copies the layout, the theme and the mod into the app's home, and the profile the IDE panel runs ttt with into `~/.config/forgerdr/ttt`, apart from your own `~/.config/ttt`. Run again, it updates what it installed and leaves what you changed, naming it (`--force` replaces it, keeping a copy beside it); `--remove` takes it away, the ttt profile with it, except the theme, which any layout may use. `--dev` installs the checkout beside it as `forgerdr-dev`, and `--watch` keeps that copy in step with the checkout until Ctrl-C.
+`forge-herdr-install.sh` copies the layout, the theme and the mod into the app's home, and the profile the IDE panel runs ttt with into `~/.config/forgerdr/ttt`, apart from your own `~/.config/ttt`. It also makes `~/.local/state/forgerdr/skills`, yours alone, where the [pane headers](../../herdr-app/layout/#the-session-bar-and-the-panes) read the skills each Claude session has in its context. Run again, it updates what it installed and leaves what you changed, naming it (`--force` replaces it, keeping a copy beside it); `--remove` takes it away, the ttt profile with it, except the theme, which any layout may use, and leaves `~/.local/state/forgerdr/skills`. `--dev` installs the checkout beside it as `forgerdr-dev`, and `--watch` keeps that copy in step with the checkout until Ctrl-C.
 
 ## Updating forgerdr
 

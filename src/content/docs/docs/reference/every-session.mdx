@@ -45,6 +45,7 @@ A parent folder gives its skills to its repositories when it carries its own `.c
 | `graph-augment.sh` | Adds code-graph context to every Grep and Glob. |
 | `inbox.sh` | Puts Claude Code's permission dialogs, questions and plans in the app's [inbox](../../herdr-app/inbox/) as well, and sends back once a turn whose final message asks a question typed in the chat. Outside the app it does nothing. |
 | `flow.sh` | Records each `/forgerdr:<command>` typed in a session on the flow of the item it works, which the [forge floor](../../herdr-app/floor/) shows. |
+| `skills.sh` | Keeps the repository skills each Claude session in the herdr app has in its context, which its [pane's header](../../herdr-app/layout/#the-session-bar-and-the-panes) counts: those of a repository's or a parent folder's `.claude/skills` loaded with the Skill tool, typed as `/<name>` or read as a `SKILL.md`, never personal or plugin skills. It reads them again from the session's transcript when it starts, after every tool and at the end of each turn, into a file per terminal in `~/.local/state/forgerdr/skills`, and takes away those a day old when a session starts. Outside the app and in `claude -p` it does nothing. |
 | `engram-session.sh` | Closes the engram session on stop and captures subagent output. |
 | `worktree.sh` | Takes over Claude Code's own worktrees (`EnterWorktree`, subagents with `isolation: "worktree"`, `claude --worktree`), below. |
 
